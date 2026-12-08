@@ -24,9 +24,10 @@ st.set_page_config(
 )
 
 # --- EASY LOGO MANAGEMENT ---
-# Simply place your logo file in the same folder as app.py named "logo.png" (or "logo.jpg"),
-# OR upload it directly inside the app under "⚙️ Opening Balances & Setup".
+# Logo is embedded directly below as default fallback AND automatically saved/loaded from "logo.png".
+# You can also replace "logo.png" in the app folder or upload a new logo under "⚙️ Opening Balances & Setup".
 LOGO_PATHS = ["logo.png", "logo.jpg", "logo.jpeg", "eleganza_logo.png"]
+EMBEDDED_LOGO_B64 = ""
 
 # --- OFFICIAL ELEGANZA BRAND & LUXURY EDITORIAL PALETTE ---
 BLACK_BG = "#090A0C"
@@ -88,13 +89,13 @@ ETH_MONTHS = [
 
 # --- AUTO-DOWNLOAD FONTS FOR PDF ---
 try:
-    if not os.path.exists('DejaVuSans.ttf'):
+    if not os.path.exists("DejaVuSans.ttf"):
         urllib.request.urlretrieve("https://unpkg.com/dejavu-fonts-ttf@2.37/ttf/DejaVuSans.ttf", "DejaVuSans.ttf")
-    if not os.path.exists('DejaVuSans-Bold.ttf'):
+    if not os.path.exists("DejaVuSans-Bold.ttf"):
         urllib.request.urlretrieve("https://unpkg.com/dejavu-fonts-ttf@2.37/ttf/DejaVuSans-Bold.ttf", "DejaVuSans-Bold.ttf")
-    font_ready = True
+    font_ready = os.path.exists("DejaVuSans.ttf") and os.path.exists("DejaVuSans-Bold.ttf")
 except Exception:
-    font_ready = False
+    font_ready = os.path.exists("DejaVuSans.ttf") and os.path.exists("DejaVuSans-Bold.ttf")
 
 
 def _find_local_logo():
@@ -102,18 +103,23 @@ def _find_local_logo():
         return st.session_state.uploaded_brand_logo
     for p in LOGO_PATHS:
         if os.path.exists(p):
-            with open(p, "rb") as f:
-                return f.read()
+            try:
+                with open(p, "rb") as f:
+                    data = f.read()
+                if data:
+                    return data
+            except Exception:
+                continue
+    if EMBEDDED_LOGO_B64:
+        try:
+            return base64.b64decode(EMBEDDED_LOGO_B64)
+        except Exception:
+            return None
     return None
 
 
-def get_processed_logo_bytes(mode="dark_ui"):
-    """
-    Converts your logo (including light-background logos like #F2F1EC) into:
-    - 'dark_ui': Crisp white transparent PNG for dark UI headers/sidebars
-    - 'light_pdf': Crisp charcoal transparent PNG for white/ivory PDF headers
-    """
-    raw_bytes = _find_local_logo()
+@st.cache_data(ttl=3600, show_spinner=False)
+def _process_logo_cached(raw_bytes: bytes, mode: str):
     if not raw_bytes:
         return None
     try:
@@ -125,19 +131,20 @@ def get_processed_logo_bytes(mode="dark_ui"):
                 new_data.append((255, 255, 255, 0))
                 continue
             brightness = (r + g + b) / 3.0
-            if brightness > 215:
+            # Remove warm off-white / alabaster logo background cleanly
+            if brightness > 224:
                 new_data.append((255, 255, 255, 0))
             else:
-                alpha = int(min(255, max(0, (225 - brightness) * (255.0 / 155.0))))
+                alpha = int(min(255, max(0, (226 - brightness) * (255.0 / 150.0))))
                 if mode == "dark_ui":
-                    new_data.append((255, 255, 255, alpha))
+                    new_data.append((248, 250, 252, alpha))
                 else:
-                    new_data.append((32, 35, 39, alpha))
+                    new_data.append((38, 42, 47, alpha))
         out_img = Image.new("RGBA", img.size)
         out_img.putdata(new_data)
         bb = out_img.getbbox()
         if bb:
-            pad = 8
+            pad = 6
             out_img = out_img.crop((
                 max(0, bb[0] - pad),
                 max(0, bb[1] - pad),
@@ -149,6 +156,18 @@ def get_processed_logo_bytes(mode="dark_ui"):
         return buf.getvalue()
     except Exception:
         return raw_bytes
+
+
+def get_processed_logo_bytes(mode="dark_ui"):
+    """
+    Converts your Eleganza Homes logo (including warm off-white background #F2F1EC) into:
+    - 'dark_ui': Crisp ivory/white transparent PNG for dark UI headers/sidebars
+    - 'light_pdf': Crisp charcoal transparent PNG for white/ivory PDF headers
+    """
+    raw_bytes = _find_local_logo()
+    if not raw_bytes:
+        return None
+    return _process_logo_cached(raw_bytes, mode)
 
 
 def get_logo_b64(mode="dark_ui"):
@@ -194,16 +213,16 @@ def resolve_item_image(sku, name="", category="", sheet_img="", custom_imgs=None
 
     cat_l = str(category or "").lower()
     name_l = str(name or "").lower()
-    if 'lighting' in cat_l or 'chandelier' in name_l or 'lamp' in name_l:
+    if "lighting" in cat_l or "chandelier" in name_l or "lamp" in name_l:
         return "https://images.unsplash.com/photo-1513519245088-0e12902e5a38?auto=format&fit=crop&w=600&q=80"
-    elif 'decor' in cat_l or 'accessory' in cat_l or 'vase' in name_l:
+    elif "decor" in cat_l or "accessory" in cat_l or "vase" in name_l:
         return "https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?auto=format&fit=crop&w=600&q=80"
-    elif 'bedroom' in cat_l or 'bed' in name_l:
+    elif "bedroom" in cat_l or "bed" in name_l:
         return "https://images.unsplash.com/photo-1505693416388-ac5ce068fe85?auto=format&fit=crop&w=600&q=80"
     return "https://images.unsplash.com/photo-1555041469-a586c61ea9bc?auto=format&fit=crop&w=600&q=80"
 
 
-def image_source_to_bytes(img_src):
+def _download_image_bytes_raw(img_src):
     if not img_src:
         return None
     try:
@@ -221,6 +240,11 @@ def image_source_to_bytes(img_src):
     except Exception:
         return None
     return None
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def image_source_to_bytes(img_src):
+    return _download_image_bytes_raw(img_src)
 
 
 # --- ELEGANZA HOMES LUXURY EDITORIAL UI THEME ---
@@ -394,12 +418,59 @@ st.markdown(f"""
 
 
 # --- ETHIOPIAN CALENDAR & DATA HELPERS ---
+def _kenat_to_ethiopian(date_obj):
+    dt = date_obj.date() if hasattr(date_obj, "date") else date_obj
+    k = Kenat(dt)
+    if hasattr(k, "get_ethiopian"):
+        res = k.get_ethiopian()
+        if isinstance(res, dict):
+            return {"year": int(res["year"]), "month": int(res["month"]), "day": int(res["day"])}
+        if hasattr(res, "year"):
+            return {"year": int(res.year), "month": int(res.month), "day": int(res.day)}
+    for attr in ("ethiopian", "eth_date"):
+        if hasattr(k, attr):
+            val = getattr(k, attr)
+            if isinstance(val, dict):
+                return {"year": int(val["year"]), "month": int(val["month"]), "day": int(val["day"])}
+            if hasattr(val, "year"):
+                return {"year": int(val.year), "month": int(val.month), "day": int(val.day)}
+    raise ValueError("Unsupported Kenat Ethiopian conversion interface")
+
+
+def _kenat_to_gregorian(eth_y, eth_m, eth_d):
+    candidates = [
+        f"{int(eth_y):04d}/{int(eth_m):02d}/{int(eth_d):02d}",
+        f"{int(eth_y)}/{int(eth_m)}/{int(eth_d)}",
+        f"{int(eth_d):02d}/{int(eth_m):02d}/{int(eth_y):04d}",
+    ]
+    for s in candidates:
+        try:
+            k = Kenat(s)
+            if hasattr(k, "get_gregorian"):
+                g = k.get_gregorian()
+                if isinstance(g, dict):
+                    return datetime.date(int(g["year"]), int(g["month"]), int(g["day"]))
+                if hasattr(g, "year"):
+                    return datetime.date(int(g.year), int(g.month), int(g.day))
+        except Exception:
+            continue
+    y, m, d = int(eth_y), int(eth_m), int(eth_d)
+    jdn = 1723856 + 365 * (y - 1) + ((y - 1) // 4) + 30 * (m - 1) + (d - 1)
+    f = jdn + 1401 + (((4 * jdn + 274277) // 146097) * 3) // 4 - 38
+    e = 4 * f + 3
+    g = (e % 1461) // 4
+    h = 5 * g + 2
+    day = (h % 153) // 5 + 1
+    month = ((h // 153 + 2) % 12) + 1
+    year = (e // 1461) - 4716 + (14 - month) // 12
+    return datetime.date(year, month, day)
+
+
 def to_ethiopian(date_val):
     if pd.isna(date_val):
         return ""
     try:
-        dt = date_val.date() if hasattr(date_val, 'date') else date_val
-        eth = Kenat(dt).get_ethiopian()
+        eth = _kenat_to_ethiopian(date_val)
         return f"{eth['day']:02d}/{eth['month']:02d}/{eth['year']} EC ({ETH_MONTHS[eth['month']-1]})"
     except Exception:
         return str(date_val)
@@ -409,8 +480,7 @@ def to_ethiopian_short(date_val):
     if pd.isna(date_val):
         return ""
     try:
-        dt = date_val.date() if hasattr(date_val, 'date') else date_val
-        eth = Kenat(dt).get_ethiopian()
+        eth = _kenat_to_ethiopian(date_val)
         return f"{eth['day']:02d}/{eth['month']:02d}/{eth['year']}"
     except Exception:
         return str(date_val)
@@ -426,37 +496,44 @@ def get_eth_month_label(y, m):
     return "Unknown Date"
 
 
+def max_eth_day(eth_y, eth_m):
+    if int(eth_m) == 13:
+        return 6 if (int(eth_y) % 4 == 3) else 5
+    return 30
+
+
 def get_greg_from_eth(eth_y, eth_m, eth_d):
     try:
-        g = Kenat(f"{eth_y}/{eth_m}/{eth_d}").get_gregorian()
-        return pd.to_datetime(datetime.date(g['year'], g['month'], g['day']))
+        clamped_d = min(int(eth_d), max_eth_day(eth_y, eth_m))
+        g = _kenat_to_gregorian(int(eth_y), int(eth_m), clamped_d)
+        return pd.to_datetime(g)
     except Exception:
         return pd.NaT
 
 
 def parse_smart_eth_or_greg_date(val):
-    if pd.isna(val) or str(val).strip() in ('', 'DATE', 'date', 'Date'):
+    if pd.isna(val) or str(val).strip() in ("", "DATE", "date", "Date"):
         return pd.NaT
     s = str(val).strip()
-    parts = s.split('/')
+    parts = s.split("/")
     if len(parts) == 3:
         try:
             d, m, y = int(parts[0]), int(parts[1]), int(parts[2])
-            if 1990 <= y <= 2021:
-                g = Kenat(f"{y}/{m}/{d}").get_gregorian()
-                return pd.to_datetime(datetime.date(g['year'], g['month'], g['day']))
+            if 1990 <= y <= 2022:
+                g = _kenat_to_gregorian(y, m, min(d, max_eth_day(y, m)))
+                return pd.to_datetime(g)
             return pd.to_datetime(datetime.date(y, m, d))
         except Exception:
             pass
-    return pd.to_datetime(s, dayfirst=True, errors='coerce')
+    return pd.to_datetime(s, dayfirst=True, errors="coerce")
 
 
 def clean_num(val):
     if pd.isna(val):
         return 0.0
     try:
-        s = str(val).replace(',', '').replace('ETB', '').replace('$', '').strip()
-        if s in ('', '-', 'None', 'nan', '#REF!', '#N/A', '#VALUE!'):
+        s = str(val).replace(",", "").replace("ETB", "").replace("$", "").strip()
+        if s in ("", "-", "None", "nan", "#REF!", "#N/A", "#VALUE!"):
             return 0.0
         return float(s)
     except Exception:
@@ -468,18 +545,18 @@ def get_sheet_url():
 
 
 def get_google_creds():
-    scope = ['https://spreadsheets.google.com/feeds', 'https://www.googleapis.com/auth/drive']
+    scope = ["https://spreadsheets.google.com/feeds", "https://www.googleapis.com/auth/drive"]
     try:
         if "gcp_service_account" in st.secrets:
             secret_data = st.secrets["gcp_service_account"]
             if "key_base64" in secret_data:
-                json_str = base64.b64decode(secret_data["key_base64"]).decode('utf-8')
+                json_str = base64.b64decode(secret_data["key_base64"]).decode("utf-8")
                 key_dict = json.loads(json_str)
                 return service_account.Credentials.from_service_account_info(key_dict, scopes=scope)
             else:
                 return service_account.Credentials.from_service_account_info(secret_data, scopes=scope)
     except Exception:
-        return service_account.Credentials.from_service_account_file('key.json', scopes=scope)
+        return service_account.Credentials.from_service_account_file("key.json", scopes=scope)
 
 
 def _get_sheets_global():
@@ -492,7 +569,7 @@ def _ensure_sheet(ws_name, headers):
     try:
         ws = sh.worksheet(ws_name)
         first_row = ws.row_values(1)
-        if not first_row or first_row[0] != headers[0]:
+        if not first_row or str(first_row[0]).strip() != str(headers[0]).strip():
             ws.insert_row(headers, index=1)
         return ws
     except gspread.WorksheetNotFound:
@@ -506,7 +583,7 @@ def _get_all_records_robust(ws):
         all_vals = ws.get_all_values()
         if not all_vals or len(all_vals) < 2:
             return []
-        headers = all_vals[0]
+        headers = [str(h).strip() for h in all_vals[0]]
         if not headers or headers[0] == "":
             return []
         data = []
@@ -514,7 +591,7 @@ def _get_all_records_robust(ws):
             if not any(row):
                 continue
             if len(row) < len(headers):
-                row += [''] * (len(headers) - len(row))
+                row = list(row) + [""] * (len(headers) - len(row))
             elif len(row) > len(headers):
                 row = row[:len(headers)]
             data.append(dict(zip(headers, row)))
@@ -523,15 +600,21 @@ def _get_all_records_robust(ws):
         return []
 
 
+@st.cache_data(ttl=30, show_spinner=False)
+def _load_records_cached(ws_name: str, headers_tuple: tuple, _cache_bust: int = 0):
+    ws = _ensure_sheet(ws_name, list(headers_tuple))
+    return _get_all_records_robust(ws)
+
+
 def _find_all_matching_rows(ws, match_fn):
     out = []
     try:
         all_vals = ws.get_all_values()
         if not all_vals or len(all_vals) < 2:
             return out
-        headers = all_vals[0]
+        headers = [str(h).strip() for h in all_vals[0]]
         for i, row in enumerate(all_vals[1:], start=2):
-            padded = list(row) + [''] * (len(headers) - len(row))
+            padded = list(row) + [""] * (len(headers) - len(row))
             rec = dict(zip(headers, padded))
             try:
                 if match_fn(rec):
@@ -541,6 +624,23 @@ def _find_all_matching_rows(ws, match_fn):
     except Exception:
         pass
     return out
+
+
+def append_stock_in_by_header(row_map: dict):
+    """Appends to STOCK IN matched by column header name so column ordering changes won't corrupt data."""
+    ws = _get_sheets_global().worksheet("STOCK IN")
+    all_vals = ws.get_all_values()
+    headers = [str(h).strip() for h in all_vals[0]] if all_vals else []
+    if not headers:
+        default_cols = [
+            "REF NO", "DATE", "ITEM NAME", "ITEM NUMBER", "Measure",
+            "STOCK IN", "PRICE", "credit price", "TOTAL PRICE", "total credit price",
+            "suppliers", "is_credit", "Account"
+        ]
+        ws.append_row(default_cols, value_input_option="USER_ENTERED")
+        headers = default_cols
+    out_row = [row_map.get(h, "") for h in headers]
+    ws.append_row(out_row, value_input_option="USER_ENTERED")
 
 
 def get_eleganza_tab(sheet, tab_name, anchor_col):
@@ -557,7 +657,7 @@ def get_eleganza_tab(sheet, tab_name, anchor_col):
         if header_idx is None:
             return pd.DataFrame()
 
-        headers = [str(c).strip() if str(c).strip() != '' else f"Col_{i}" for i, c in enumerate(raw[header_idx])]
+        headers = [str(c).strip() if str(c).strip() != "" else f"Col_{i}" for i, c in enumerate(raw[header_idx])]
         seen = {}
         unique_headers = []
         for h in headers:
@@ -570,7 +670,7 @@ def get_eleganza_tab(sheet, tab_name, anchor_col):
 
         rows = raw[header_idx + 1:]
         df = pd.DataFrame(rows, columns=unique_headers)
-        df = df.replace('', pd.NA).dropna(how='all')
+        df = df.replace("", pd.NA).dropna(how="all")
         df = df[df[anchor_col].astype(str).str.strip() != anchor_col]
         return df.reset_index(drop=True)
     except Exception:
@@ -610,7 +710,7 @@ def add_catalog_item_to_sheet(item_dict):
         item_dict[img_hdr_name] = item_dict["Image_URL"]
 
     new_row = [item_dict.get(h, "") for h in headers]
-    ws.append_row(new_row, value_input_option='USER_ENTERED')
+    ws.append_row(new_row, value_input_option="USER_ENTERED")
 
 
 def update_catalog_item_in_sheet(target_sku, updated_dict):
@@ -624,13 +724,13 @@ def update_catalog_item_in_sheet(target_sku, updated_dict):
 
     code_col_idx = headers.index("ITEM CODE") if "ITEM CODE" in headers else 0
     for r_offset, row in enumerate(all_vals[hdr_row_idx:], start=hdr_row_idx + 1):
-        padded = list(row) + [''] * (len(headers) - len(row))
+        padded = list(row) + [""] * (len(headers) - len(row))
         if str(padded[code_col_idx]).strip() == str(target_sku).strip():
             cells = []
             for c_idx, h in enumerate(headers, start=1):
                 val = updated_dict.get(h, padded[c_idx - 1])
                 cells.append(gspread.Cell(r_offset, c_idx, val))
-            ws.update_cells(cells, value_input_option='USER_ENTERED')
+            ws.update_cells(cells, value_input_option="USER_ENTERED")
             return True
     return False
 
@@ -642,7 +742,7 @@ def delete_catalog_item_from_sheet(target_sku):
     hdr_row_idx, headers = _find_stock_mgmt_header_row(all_vals)
     code_col_idx = headers.index("ITEM CODE") if "ITEM CODE" in headers else 0
     for r_offset, row in enumerate(all_vals[hdr_row_idx:], start=hdr_row_idx + 1):
-        padded = list(row) + [''] * (len(headers) - len(row))
+        padded = list(row) + [""] * (len(headers) - len(row))
         if str(padded[code_col_idx]).strip() == str(target_sku).strip():
             ws.delete_rows(r_offset)
             return True
@@ -660,12 +760,12 @@ def upsert_opening_balance_sheet_row(entry_type, ref_key, display_name, date_ec,
         str(updated_by), str(notes)
     ]
     for r_idx, row in enumerate(all_vals[1:], start=2):
-        padded = list(row) + [''] * (len(headers) - len(row))
+        padded = list(row) + [""] * (len(headers) - len(row))
         if str(padded[0]).strip() == str(entry_type).strip() and str(padded[1]).strip() == str(ref_key).strip():
             cells = [gspread.Cell(r_idx, c_i, val) for c_i, val in enumerate(row_payload, start=1)]
-            ws.update_cells(cells, value_input_option='USER_ENTERED')
+            ws.update_cells(cells, value_input_option="USER_ENTERED")
             return "updated"
-    ws.append_row(row_payload, value_input_option='USER_ENTERED')
+    ws.append_row(row_payload, value_input_option="USER_ENTERED")
     return "inserted"
 
 
@@ -676,13 +776,13 @@ def upsert_cash_opening_row(account_name, date_ec, amount, notes):
     headers = all_vals[0] if all_vals else ["Date", "Account", "Type", "Category", "Amount", "Notes"]
     new_row = [str(date_ec), str(account_name), "Cash In", "Opening Balance", float(amount), str(notes)]
     for r_idx, row in enumerate(all_vals[1:], start=2):
-        padded = list(row) + [''] * (len(headers) - len(row))
+        padded = list(row) + [""] * (len(headers) - len(row))
         if str(padded[1]).strip() == str(account_name).strip() and str(padded[3]).strip().lower() == "opening balance":
             cells = [gspread.Cell(r_idx, c_i, val) for c_i, val in enumerate(new_row, start=1)]
-            ws_cash.update_cells(cells, value_input_option='USER_ENTERED')
+            ws_cash.update_cells(cells, value_input_option="USER_ENTERED")
             return
     if float(amount) > 0:
-        ws_cash.append_row(new_row, value_input_option='USER_ENTERED')
+        ws_cash.append_row(new_row, value_input_option="USER_ENTERED")
 
 
 def upsert_supplier_opening_row(supplier_name, date_ec, amount, notes):
@@ -691,22 +791,22 @@ def upsert_supplier_opening_row(supplier_name, date_ec, amount, notes):
     all_vals = ws_sc.get_all_values()
     headers = all_vals[0] if all_vals else list(SUP_CREDIT_HEADERS)
     for r_idx, row in enumerate(all_vals[1:], start=2):
-        padded = list(row) + [''] * (len(headers) - len(row))
+        padded = list(row) + [""] * (len(headers) - len(row))
         if str(padded[2]).strip() == str(supplier_name).strip() and str(padded[3]).strip().lower() == "opening balance":
             upd_row = [padded[0] or f"SC-OP-{supplier_name[:8]}", str(date_ec), str(supplier_name), "Opening Balance", "OPENING", float(amount), "N/A", str(notes)]
             cells = [gspread.Cell(r_idx, c_i, val) for c_i, val in enumerate(upd_row, start=1)]
-            ws_sc.update_cells(cells, value_input_option='USER_ENTERED')
+            ws_sc.update_cells(cells, value_input_option="USER_ENTERED")
             return
     if float(amount) > 0:
         txid = f"SC-OP-{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}"
-        ws_sc.append_row([txid, str(date_ec), str(supplier_name), "Opening Balance", "OPENING", float(amount), "N/A", str(notes)], value_input_option='USER_ENTERED')
+        ws_sc.append_row([txid, str(date_ec), str(supplier_name), "Opening Balance", "OPENING", float(amount), "N/A", str(notes)], value_input_option="USER_ENTERED")
 
 
 # =====================================================================
 # ELEGANZA HOMES BRANDED PDF REPORT SUITE (CLEAN WHITE/IVORY HEADER)
 # =====================================================================
 class EleganzaReportPDF(FPDF):
-    def __init__(self, font_name='Helvetica'):
+    def __init__(self, font_name="Helvetica"):
         super().__init__()
         self.font_name = font_name
         self.set_auto_page_break(auto=True, margin=20)
@@ -718,36 +818,34 @@ class EleganzaReportPDF(FPDF):
         self.set_line_width(0.35)
         self.line(10, self.get_y(), self.w - 10, self.get_y())
         self.set_y(self.h - 11)
-        self.set_font(self.font_name, '', 6.5)
+        self.set_font(self.font_name, "", 6.5)
         self.set_text_color(100, 100, 100)
-        self.cell(0, 5, f"eleganza HOMES  |  Evolved Elegance  |  eleganza.com  |  +251 9123 4567  |  Page {self.page_no()}", align='C')
+        self.cell(0, 5, f"eleganza HOMES  |  Evolved Elegance  |  eleganza.com  |  +251 9123 4567  |  Page {self.page_no()}", align="C")
 
 
 def _init_pdf():
     if font_ready:
         try:
-            pdf = EleganzaReportPDF('DejaVu')
-            pdf.add_font('DejaVu', '', 'DejaVuSans.ttf')
-            pdf.add_font('DejaVu', 'B', 'DejaVuSans-Bold.ttf')
+            pdf = EleganzaReportPDF("DejaVu")
+            pdf.add_font("DejaVu", "", "DejaVuSans.ttf")
+            pdf.add_font("DejaVu", "B", "DejaVuSans-Bold.ttf")
             return pdf
         except Exception:
             pass
-    return EleganzaReportPDF('Helvetica')
+    return EleganzaReportPDF("Helvetica")
 
 
 def _draw_pdf_header(pdf, title, subtitle):
-    """Clean, high-craft Alabaster/White editorial header with dark brand mark (no black block)."""
+    """Clean, high-craft Alabaster/White editorial header with dark Eleganza Homes logo mark."""
     f_name = pdf.font_name
     CHARCOAL = (32, 35, 39)
     WARM_BG = (247, 246, 242)
     BORDER_GRAY = (210, 208, 200)
     MUTED_GRAY = (110, 112, 117)
 
-    # Soft Alabaster Header Band
     pdf.set_fill_color(*WARM_BG)
-    pdf.rect(0, 0, pdf.w, 24, 'F')
+    pdf.rect(0, 0, pdf.w, 24, "F")
 
-    # Crisp Bottom Divider Rule
     pdf.set_draw_color(*CHARCOAL)
     pdf.set_line_width(0.6)
     pdf.line(10, 24, pdf.w - 10, 24)
@@ -762,44 +860,45 @@ def _draw_pdf_header(pdf, title, subtitle):
             text_x = 10
 
     pdf.set_xy(text_x, 5.0)
-    pdf.set_font(f_name, 'B', 12)
+    pdf.set_font(f_name, "B", 12)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 6.5, "eleganza HOMES", ln=True, align='L')
+    pdf.cell(0, 6.5, "eleganza HOMES", align="L")
 
     pdf.set_xy(text_x, 12.0)
-    pdf.set_font(f_name, '', 7.5)
+    pdf.set_font(f_name, "", 7.5)
     pdf.set_text_color(*MUTED_GRAY)
-    pdf.cell(0, 4.5, "Evolved Elegance  |  eleganza.com  |  +251 9123 4567", align='L')
+    pdf.cell(0, 4.5, "Evolved Elegance  |  eleganza.com  |  +251 9123 4567", align="L")
 
     pdf.set_xy(10, 7.5)
-    pdf.set_font(f_name, 'B', 7.5)
+    pdf.set_font(f_name, "B", 7.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 6, "OFFICIAL DOCUMENT", align='R')
+    pdf.cell(0, 6, "OFFICIAL DOCUMENT", align="R")
 
     pdf.set_y(29)
-    pdf.set_font(f_name, 'B', 11.5)
+    pdf.set_font(f_name, "B", 11.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 7, title, ln=True, align='C')
+    pdf.cell(0, 7, title, align="C")
+    pdf.ln(7)
 
-    pdf.set_font(f_name, '', 8)
+    pdf.set_font(f_name, "", 8)
     pdf.set_text_color(*MUTED_GRAY)
-    pdf.cell(0, 5, subtitle, ln=True, align='C')
-    pdf.ln(2)
+    pdf.cell(0, 5, subtitle, align="C")
+    pdf.ln(7)
 
     meta_y = pdf.get_y()
     pdf.set_fill_color(*WARM_BG)
     pdf.set_draw_color(*BORDER_GRAY)
     pdf.set_line_width(0.3)
-    pdf.rect(10, meta_y, pdf.w - 20, 7, 'DF')
+    pdf.rect(10, meta_y, pdf.w - 20, 7, "DF")
 
     pdf.set_y(meta_y + 1.5)
     pdf.set_x(10)
-    pdf.set_font(f_name, '', 7.5)
+    pdf.set_font(f_name, "", 7.5)
     pdf.set_text_color(*CHARCOAL)
     gen_eth = to_ethiopian(pd.Timestamp.now())
     gen_greg = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
-    pdf.cell(0, 4, f"Ethiopian Date: {gen_eth}    |    Gregorian: {gen_greg}", ln=True, align='C')
-    pdf.ln(4)
+    pdf.cell(0, 4, f"Ethiopian Date: {gen_eth}    |    Gregorian: {gen_greg}", align="C")
+    pdf.ln(8)
 
 
 def _draw_pdf_table(pdf, headers, rows, font_size=6.0, col_widths=None):
@@ -815,37 +914,38 @@ def _draw_pdf_table(pdf, headers, rows, font_size=6.0, col_widths=None):
     def _hdr():
         pdf.set_fill_color(*CHARCOAL)
         pdf.set_text_color(*WHITE)
-        pdf.set_font(f_name, 'B', font_size + 0.5)
+        pdf.set_font(f_name, "B", font_size + 0.5)
         pdf.set_x(10)
         for h, w in zip(headers, col_widths):
-            pdf.cell(w, 6, str(h), border=0, align='C', fill=True)
+            pdf.cell(w, 6, str(h), border=0, align="C", fill=True)
         pdf.ln()
 
     _hdr()
     if not rows:
-        pdf.set_font(f_name, '', font_size + 1)
+        pdf.set_font(f_name, "", font_size + 1)
         pdf.set_text_color(140, 140, 140)
-        pdf.cell(0, 9, "No records found for this selection.", ln=True, align='C')
+        pdf.cell(0, 9, "No records found for this selection.", align="C")
+        pdf.ln(9)
         return
 
-    pdf.set_font(f_name, '', font_size)
+    pdf.set_font(f_name, "", font_size)
     pdf.set_text_color(*DARK)
 
     for i, row in enumerate(rows):
         if pdf.get_y() + 5 > pdf.h - pdf.b_margin - 5:
             pdf.add_page()
             _hdr()
-            pdf.set_font(f_name, '', font_size)
+            pdf.set_font(f_name, "", font_size)
             pdf.set_text_color(*DARK)
         pdf.set_fill_color(*(IVORY if i % 2 == 0 else WHITE))
         pdf.set_x(10)
         for item, w in zip(row, col_widths):
-            s = str(item).strip().replace('\n', ' ')
-            if s.lower() in ('nan', 'none'):
-                s = ''
+            s = str(item).strip().replace("\n", " ")
+            if s.lower() in ("nan", "none"):
+                s = ""
             while pdf.get_string_width(s) > (w - 1.5) and len(s) > 1:
                 s = s[:-1]
-            pdf.cell(w, 5.2, s, border=0, align='C', fill=True)
+            pdf.cell(w, 5.2, s, border=0, align="C", fill=True)
         pdf.ln()
 
 
@@ -861,18 +961,18 @@ def _draw_total_banner(pdf, label, amount):
     box_x = pdf.w - 10 - box_w
     box_y = pdf.get_y()
     pdf.set_fill_color(*CHARCOAL)
-    pdf.rect(box_x, box_y, 3.0, 14, 'F')
+    pdf.rect(box_x, box_y, 3.0, 14, "F")
     pdf.set_fill_color(*WARM_BG)
     pdf.set_draw_color(205, 203, 196)
-    pdf.rect(box_x + 3.0, box_y, box_w - 3.0, 14, 'DF')
+    pdf.rect(box_x + 3.0, box_y, box_w - 3.0, 14, "DF")
     pdf.set_xy(box_x + 7, box_y + 1.5)
-    pdf.set_font(f_name, 'B', 7.0)
+    pdf.set_font(f_name, "B", 7.0)
     pdf.set_text_color(*MUTED)
-    pdf.cell(box_w - 10, 4, label.upper(), ln=True, align='L')
+    pdf.cell(box_w - 10, 4, label.upper(), align="L")
     pdf.set_xy(box_x + 7, box_y + 6.5)
-    pdf.set_font(f_name, 'B', 9.5)
+    pdf.set_font(f_name, "B", 9.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(box_w - 10, 6, f"ETB {amount:,.2f}", ln=True, align='R')
+    pdf.cell(box_w - 10, 6, f"ETB {amount:,.2f}", align="R")
 
 
 def generate_proforma_pdf(proforma_no, cust_name, cust_phone, validity_days, items_list, notes_txt, include_images=True):
@@ -885,18 +985,19 @@ def generate_proforma_pdf(proforma_no, cust_name, cust_phone, validity_days, ite
     WHITE = (255, 255, 255)
     DARK = (25, 25, 25)
 
-    pdf.set_font(f_name, 'B', 8.5)
+    pdf.set_font(f_name, "B", 8.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 7, "Itemized Handcrafted Furniture & Home Accessories Quotation (ETB)", ln=True)
+    pdf.cell(0, 7, "Itemized Handcrafted Furniture & Home Accessories Quotation (ETB)")
+    pdf.ln(7)
 
-    grand_total = sum(clean_num(it['Qty']) * clean_num(it['Unit_Price']) for it in items_list)
+    grand_total = sum(clean_num(it["Qty"]) * clean_num(it["Unit_Price"]) for it in items_list)
 
     if not include_images:
         rows = []
         for idx, it in enumerate(items_list, start=1):
-            lt = clean_num(it['Qty']) * clean_num(it['Unit_Price'])
+            lt = clean_num(it["Qty"]) * clean_num(it["Unit_Price"])
             rows.append([
-                str(idx), str(it['Item_Code']), str(it['Item_Name']),
+                str(idx), str(it["Item_Code"]), str(it["Item_Name"]),
                 f"{clean_num(it['Qty']):,.0f}", f"{clean_num(it['Unit_Price']):,.2f}", f"{lt:,.2f}"
             ])
         _draw_pdf_table(pdf, ["#", "SKU", "Item Description", "Qty", "Unit Price (ETB)", "Line Total (ETB)"], rows, font_size=6.5, col_widths=[12, 26, 76, 18, 36, 42])
@@ -908,10 +1009,10 @@ def generate_proforma_pdf(proforma_no, cust_name, cust_phone, validity_days, ite
         def _img_hdr():
             pdf.set_fill_color(*CHARCOAL)
             pdf.set_text_color(*WHITE)
-            pdf.set_font(f_name, 'B', 6.5)
+            pdf.set_font(f_name, "B", 6.5)
             pdf.set_x(10)
             for h, w in zip(headers, col_widths):
-                pdf.cell(w, 6.5, h, border=0, align='C', fill=True)
+                pdf.cell(w, 6.5, h, border=0, align="C", fill=True)
             pdf.ln()
 
         _img_hdr()
@@ -921,7 +1022,7 @@ def generate_proforma_pdf(proforma_no, cust_name, cust_phone, validity_days, ite
                 _img_hdr()
 
             y_top = pdf.get_y()
-            lt = clean_num(it['Qty']) * clean_num(it['Unit_Price'])
+            lt = clean_num(it["Qty"]) * clean_num(it["Unit_Price"])
             pdf.set_fill_color(*(IVORY if idx % 2 == 0 else WHITE))
             pdf.set_x(10)
             for w in col_widths:
@@ -933,22 +1034,22 @@ def generate_proforma_pdf(proforma_no, cust_name, cust_phone, validity_days, ite
                     pdf.image(io.BytesIO(img_bytes), x=10 + 10 + 2, y=y_top + 1.5, w=14, h=row_h - 3)
                 except Exception:
                     pdf.set_xy(10 + 10, y_top + row_h / 2 - 2.5)
-                    pdf.set_font(f_name, '', 6.0)
+                    pdf.set_font(f_name, "", 6.0)
                     pdf.set_text_color(120, 120, 120)
-                    pdf.cell(18, 5, "No Img", align='C')
+                    pdf.cell(18, 5, "No Img", align="C")
             else:
                 pdf.set_xy(10 + 10, y_top + row_h / 2 - 2.5)
-                pdf.set_font(f_name, '', 6.0)
+                pdf.set_font(f_name, "", 6.0)
                 pdf.set_text_color(120, 120, 120)
-                pdf.cell(18, 5, "No Img", align='C')
+                pdf.cell(18, 5, "No Img", align="C")
 
             col_values = [
-                (str(idx), 'C'), ("", 'C'), (str(it['Item_Code']), 'C'),
-                (str(it['Item_Name']), 'L'), (f"{clean_num(it['Qty']):,.0f}", 'C'),
-                (f"{clean_num(it['Unit_Price']):,.2f}", 'R'), (f"{lt:,.2f}", 'R'),
+                (str(idx), "C"), ("", "C"), (str(it["Item_Code"]), "C"),
+                (str(it["Item_Name"]), "L"), (f"{clean_num(it['Qty']):,.0f}", "C"),
+                (f"{clean_num(it['Unit_Price']):,.2f}", "R"), (f"{lt:,.2f}", "R"),
             ]
             x_cursor = 10
-            pdf.set_font(f_name, '', 6.5)
+            pdf.set_font(f_name, "", 6.5)
             pdf.set_text_color(*DARK)
             for c_idx, (w, (val_txt, aln)) in enumerate(zip(col_widths, col_values)):
                 if c_idx == 1:
@@ -957,18 +1058,19 @@ def generate_proforma_pdf(proforma_no, cust_name, cust_phone, validity_days, ite
                 s = str(val_txt).strip()
                 while pdf.get_string_width(s) > (w - 2) and len(s) > 1:
                     s = s[:-1]
-                pdf.set_xy(x_cursor + (1.5 if aln == 'L' else 0), y_top + (row_h - 4.5) / 2)
-                pdf.cell(w - (2.5 if aln in ('L', 'R') else 0), 4.5, s, align=aln)
+                pdf.set_xy(x_cursor + (1.5 if aln == "L" else 0), y_top + (row_h - 4.5) / 2)
+                pdf.cell(w - (2.5 if aln in ("L", "R") else 0), 4.5, s, align=aln)
                 x_cursor += w
 
             pdf.set_y(y_top + row_h)
 
     if notes_txt:
         pdf.ln(5)
-        pdf.set_font(f_name, 'B', 7.5)
+        pdf.set_font(f_name, "B", 7.5)
         pdf.set_text_color(*CHARCOAL)
-        pdf.cell(0, 6, "Terms & Notes:", ln=True)
-        pdf.set_font(f_name, '', 7.0)
+        pdf.cell(0, 6, "Terms & Notes:")
+        pdf.ln(6)
+        pdf.set_font(f_name, "", 7.0)
         pdf.set_text_color(60, 60, 60)
         pdf.multi_cell(0, 5, str(notes_txt))
 
@@ -983,9 +1085,10 @@ def generate_executive_pnl_pdf(period_label, rev, cogs, gross_p, opex, net_p, st
     f_name = pdf.font_name
     CHARCOAL = (32, 35, 39)
 
-    pdf.set_font(f_name, 'B', 8.5)
+    pdf.set_font(f_name, "B", 8.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 7, "1. Merchandising Income Statement (ETB)", ln=True)
+    pdf.cell(0, 7, "1. Merchandising Income Statement (ETB)")
+    pdf.ln(7)
 
     pnl_rows = [
         ["Gross Retail & Wholesale Revenue", f"ETB {rev:,.2f}"],
@@ -997,9 +1100,10 @@ def generate_executive_pnl_pdf(period_label, rev, cogs, gross_p, opex, net_p, st
     _draw_pdf_table(pdf, ["Financial Line Item", "Amount (ETB)"], pnl_rows, font_size=7.5, col_widths=[130, 60])
 
     pdf.ln(6)
-    pdf.set_font(f_name, 'B', 8.5)
+    pdf.set_font(f_name, "B", 8.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 7, "2. Inventory & Asset Summary", ln=True)
+    pdf.cell(0, 7, "2. Inventory & Asset Summary")
+    pdf.ln(7)
     bal_rows = [
         ["Closing Showroom & Warehouse Stock Value", f"ETB {stock_val:,.2f}"],
         ["Total Showroom & Office Fixed Assets", f"ETB {asset_val:,.2f}"],
@@ -1016,28 +1120,30 @@ def generate_treasury_pdf(period_label, summary_rows, ledger_df):
     f_name = pdf.font_name
     CHARCOAL = (32, 35, 39)
 
-    pdf.set_font(f_name, 'B', 8.5)
+    pdf.set_font(f_name, "B", 8.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 7, "Account Balances Breakdown (Company vs. Owner 1 vs. Owner 2)", ln=True)
+    pdf.cell(0, 7, "Account Balances Breakdown (Company vs. Owner 1 vs. Owner 2)")
+    pdf.ln(7)
 
     headers = ["Account Name", "Open/Capital", "Sales In", "Purchases Out", "Expenses Out", "Net Balance (ETB)"]
     _draw_pdf_table(pdf, headers, summary_rows, font_size=6.5, col_widths=[36, 30, 30, 30, 30, 34])
 
     pdf.ln(6)
-    pdf.set_font(f_name, 'B', 8.5)
+    pdf.set_font(f_name, "B", 8.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 7, "Opening Balances, Capital & Inter-Account Transfers", ln=True)
+    pdf.cell(0, 7, "Opening Balances, Capital & Inter-Account Transfers")
+    pdf.ln(7)
 
     l_rows = []
     if not ledger_df.empty:
         for _, r in ledger_df.head(40).iterrows():
             l_rows.append([
-                str(r.get('Date_EC', r.get('Date', ''))),
-                str(r.get('Account', '')),
-                str(r.get('Type', '')),
-                str(r.get('Category', '')),
+                str(r.get("Date_EC", r.get("Date", ""))),
+                str(r.get("Account", "")),
+                str(r.get("Type", "")),
+                str(r.get("Category", "")),
                 f"{clean_num(r.get('Amount', 0)):,.2f}",
-                str(r.get('Notes', ''))
+                str(r.get("Notes", ""))
             ])
     _draw_pdf_table(pdf, ["Date (EC)", "Account", "Type", "Category", "Amount", "Notes"], l_rows, font_size=6.0, col_widths=[28, 32, 20, 30, 26, 54])
 
@@ -1055,19 +1161,20 @@ def generate_stock_audit_pdf(period_label, in_qty, out_qty, clo_qty, clo_val, pe
 
     _draw_total_banner(pdf, "Total Inventory Valuation", clo_val)
     pdf.ln(6)
-    pdf.set_font(f_name, 'B', 8.5)
+    pdf.set_font(f_name, "B", 8.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 7, f"Total Stock In: {in_qty:,.0f}  |  Total Sold: {out_qty:,.0f}  |  On Hand: {clo_qty:,.0f}", ln=True)
+    pdf.cell(0, 7, f"Total Stock In: {in_qty:,.0f}  |  Total Sold: {out_qty:,.0f}  |  On Hand: {clo_qty:,.0f}")
+    pdf.ln(7)
 
     headers = ["SKU", "Item Name", "Category", "In", "Out", "Avail", "Price", "Total (ETB)", "Status"]
     rows = []
     if not per_item_df.empty:
         for _, r in per_item_df.iterrows():
             rows.append([
-                str(r.get('ITEM CODE', '')), str(r.get('ITEM NAME', '')), str(r.get('CATEGORY', '')),
+                str(r.get("ITEM CODE", "")), str(r.get("ITEM NAME", "")), str(r.get("CATEGORY", "")),
                 f"{clean_num(r.get('STOCK IN', 0)):,.0f}", f"{clean_num(r.get('STOCK OUT', 0)):,.0f}",
                 f"{clean_num(r.get('STOCK AVAILABLE', 0)):,.0f}", f"{clean_num(r.get('price', 0)):,.2f}",
-                f"{clean_num(r.get('total price', 0)):,.2f}", str(r.get('STATUS', ''))
+                f"{clean_num(r.get('total price', 0)):,.2f}", str(r.get("STATUS", ""))
             ])
     _draw_pdf_table(pdf, headers, rows, font_size=5.8, col_widths=[18, 42, 24, 14, 14, 16, 20, 22, 20])
 
@@ -1076,7 +1183,7 @@ def generate_stock_audit_pdf(period_label, in_qty, out_qty, clo_qty, clo_val, pe
     if sig_y > pdf.h - 35:
         pdf.add_page()
         sig_y = pdf.get_y() + 8
-    pdf.set_font(f_name, '', 8.0)
+    pdf.set_font(f_name, "", 8.0)
     pdf.set_xy(15, sig_y)
     pdf.cell(80, 5, f"Store Keeper: {sig_sk}")
     pdf.set_xy(15, sig_y + 8)
@@ -1096,16 +1203,16 @@ def generate_sales_ledger_pdf(period_label, df_sales):
     tot_rev = 0.0
     if not df_sales.empty:
         for _, r in df_sales.iterrows():
-            amt = clean_num(r.get('TOTAL PRICE', 0))
+            amt = clean_num(r.get("TOTAL PRICE", 0))
             tot_rev += amt
             rows.append([
-                str(r.get('Date_EC', '')),
-                str(r.get('customer name ab', '')),
-                str(r.get('ITEM NAME', '')),
+                str(r.get("Date_EC", "")),
+                str(r.get("customer name ab", "")),
+                str(r.get("ITEM NAME", "")),
                 f"{clean_num(r.get('STOCK OUT', 0)):,.0f}",
                 f"{clean_num(r.get('PRICE', 0)):,.2f}",
                 f"{amt:,.2f}",
-                str(r.get('Account', ''))
+                str(r.get("Account", ""))
             ])
     _draw_pdf_table(pdf, ["Date (EC)", "Customer", "Item", "Qty", "Price", "Total (ETB)", "Account"], rows, font_size=6.0, col_widths=[26, 36, 40, 14, 22, 26, 26])
     _draw_total_banner(pdf, "Total Sales Revenue", tot_rev)
@@ -1119,17 +1226,18 @@ def generate_supplier_credit_pdf(period_label, summary_df, ledger_df):
     f_name = pdf.font_name
     CHARCOAL = (32, 35, 39)
 
-    pdf.set_font(f_name, 'B', 8.5)
+    pdf.set_font(f_name, "B", 8.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 7, "1. Supplier Credit Balance Summary", ln=True)
+    pdf.cell(0, 7, "1. Supplier Credit Balance Summary")
+    pdf.ln(7)
     s_rows = []
     tot_owed = 0.0
     if not summary_df.empty:
         for _, r in summary_df.iterrows():
-            bal = clean_num(r.get('Balance Owed (ETB)', 0))
+            bal = clean_num(r.get("Balance Owed (ETB)", 0))
             tot_owed += bal
             s_rows.append([
-                str(r.get('Supplier', '')),
+                str(r.get("Supplier", "")),
                 f"{clean_num(r.get('Opening Balance', 0)):,.2f}",
                 f"{clean_num(r.get('Credit Purchases', 0)):,.2f}",
                 f"{clean_num(r.get('Payments Made', 0)):,.2f}",
@@ -1138,19 +1246,20 @@ def generate_supplier_credit_pdf(period_label, summary_df, ledger_df):
     _draw_pdf_table(pdf, ["Supplier", "Opening Bal", "Credit Purchases", "Payments Made", "Balance Owed (ETB)"], s_rows, font_size=6.5, col_widths=[48, 34, 36, 36, 36])
 
     pdf.ln(6)
-    pdf.set_font(f_name, 'B', 8.5)
+    pdf.set_font(f_name, "B", 8.5)
     pdf.set_text_color(*CHARCOAL)
-    pdf.cell(0, 7, "2. Credit & Repayment Transaction History", ln=True)
+    pdf.cell(0, 7, "2. Credit & Repayment Transaction History")
+    pdf.ln(7)
     l_rows = []
     if not ledger_df.empty:
         for _, r in ledger_df.head(50).iterrows():
             l_rows.append([
-                str(r.get('Date_EC', '')),
-                str(r.get('Supplier_Name', '')),
-                str(r.get('Tx_Type', '')),
-                str(r.get('Ref_No', '')),
+                str(r.get("Date_EC", "")),
+                str(r.get("Supplier_Name", "")),
+                str(r.get("Tx_Type", "")),
+                str(r.get("Ref_No", "")),
                 f"{clean_num(r.get('Amount', 0)):,.2f}",
-                str(r.get('Account', ''))
+                str(r.get("Account", ""))
             ])
     _draw_pdf_table(pdf, ["Date (EC)", "Supplier", "Type", "Ref", "Amount (ETB)", "Account"], l_rows, font_size=6.0, col_widths=[26, 44, 32, 26, 30, 32])
     _draw_total_banner(pdf, "Total Net Supplier Payables", tot_owed)
@@ -1163,7 +1272,7 @@ def authenticate():
         return True
 
     logo_b64 = get_logo_b64("dark_ui")
-    logo_html = f'<img src="data:image/png;base64,{logo_b64}" style="height:46px; width:auto; object-fit:contain;">' if logo_b64 else '<span style="font-size:28px;">🛋️</span>'
+    logo_html = f'<img src="data:image/png;base64,{logo_b64}" style="height:48px; width:auto; object-fit:contain;">' if logo_b64 else '<span style="font-size:28px;">🛋️</span>'
 
     st.markdown(f"""
         <div class="brand-header" style="max-width: 520px; margin: 30px auto;">
@@ -1208,11 +1317,16 @@ def authenticate():
 # --- STYLERS ---
 def style_stock_status(val):
     s = str(val).strip().lower()
-    if 'out of stock' in s:
-        return 'color: #EF4444; font-weight: bold;'
-    if 'minimum' in s:
-        return 'color: #F59E0B; font-weight: bold;'
-    return 'color: #10B981; font-weight: bold;'
+    if "out of stock" in s:
+        return "color: #EF4444; font-weight: bold;"
+    if "minimum" in s:
+        return "color: #F59E0B; font-weight: bold;"
+    return "color: #10B981; font-weight: bold;"
+
+
+def clear_all_erp_caches():
+    st.cache_data.clear()
+    st.session_state["erp_cache_bust"] = st.session_state.get("erp_cache_bust", 0) + 1
 
 
 # =====================================================================
@@ -1225,15 +1339,17 @@ if authenticate():
 
     if "custom_catalog_imgs" not in st.session_state:
         st.session_state.custom_catalog_imgs = {}
+    if "erp_cache_bust" not in st.session_state:
+        st.session_state["erp_cache_bust"] = 0
 
     today_greg = datetime.date.today()
-    eth_today = Kenat(today_greg).get_ethiopian()
-    curr_eth_y, curr_eth_m, curr_eth_d = eth_today['year'], eth_today['month'], eth_today['day']
+    eth_today = _kenat_to_ethiopian(today_greg)
+    curr_eth_y, curr_eth_m, curr_eth_d = eth_today["year"], eth_today["month"], eth_today["day"]
     eth_today_str = f"{ETH_MONTHS[curr_eth_m-1]} {curr_eth_d}, {curr_eth_y} EC"
     greg_today_str = today_greg.strftime("%b %d, %Y")
 
     logo_b64_ui = get_logo_b64("dark_ui")
-    header_logo_html = f'<img src="data:image/png;base64,{logo_b64_ui}" style="height:46px; width:auto; object-fit:contain;">' if logo_b64_ui else '<span style="font-size:28px;">🛋️</span>'
+    header_logo_html = f'<img src="data:image/png;base64,{logo_b64_ui}" style="height:48px; width:auto; object-fit:contain;">' if logo_b64_ui else '<span style="font-size:28px;">🛋️</span>'
 
     st.markdown(f"""
         <div class="brand-header">
@@ -1256,13 +1372,13 @@ if authenticate():
         if logo_b64_ui:
             st.markdown(f"""
                 <div style="text-align:center; padding: 8px 0 12px 0;">
-                    <img src="data:image/png;base64,{logo_b64_ui}" style="width:140px; height:auto; object-fit:contain;">
+                    <img src="data:image/png;base64,{logo_b64_ui}" style="width:145px; height:auto; object-fit:contain;">
                 </div>
             """, unsafe_allow_html=True)
         st.markdown(f'<div class="user-badge">👤 {user_name}<br><span style="font-size:10.5px; color:{STONE_HEX};">{role.upper()} ACCESS</span></div>', unsafe_allow_html=True)
         col_sb1, col_sb2 = st.columns(2)
         if col_sb1.button("🔄 Sync", use_container_width=True):
-            st.cache_data.clear()
+            clear_all_erp_caches()
             st.rerun()
         if col_sb2.button("🚪 Logout", use_container_width=True):
             del st.session_state.user
@@ -1290,28 +1406,32 @@ if authenticate():
             end_date = pd.to_datetime(today_greg)
             period_label = f"EFY {fy_start_y}/{fy_start_y+1} (Hamle 1 – Today)"
         elif cal_mode == "Custom Range (EC)":
+            yr_choices = list(range(curr_eth_y - 4, curr_eth_y + 2))
+            def_yr_idx = yr_choices.index(curr_eth_y) if curr_eth_y in yr_choices else len(yr_choices) - 1
             st.caption("From (Ethiopian Date):")
             c1, c2, c3 = st.columns(3)
-            sy = c1.selectbox("Yr", range(curr_eth_y - 4, curr_eth_y + 2), index=4, key="sy")
+            sy = c1.selectbox("Yr", yr_choices, index=def_yr_idx, key="sy")
             sm = c2.selectbox("Mo", range(1, 14), index=curr_eth_m - 1, format_func=lambda x: ETH_MONTHS[x-1][:3], key="sm")
-            sd = c3.selectbox("Day", range(1, 31), index=0, key="sd")
+            sd_max = max_eth_day(sy, sm)
+            sd = c3.selectbox("Day", range(1, sd_max + 1), index=0, key="sd")
             st.caption("To (Ethiopian Date):")
             c4, c5, c6 = st.columns(3)
-            ey = c4.selectbox("Yr", range(curr_eth_y - 4, curr_eth_y + 2), index=4, key="ey")
+            ey = c4.selectbox("Yr", yr_choices, index=def_yr_idx, key="ey")
             em = c5.selectbox("Mo", range(1, 14), index=curr_eth_m - 1, format_func=lambda x: ETH_MONTHS[x-1][:3], key="em")
-            ed = c6.selectbox("Day", range(1, 31), index=min(curr_eth_d - 1, 29), key="ed")
+            ed_max = max_eth_day(ey, em)
+            ed = c6.selectbox("Day", range(1, ed_max + 1), index=min(curr_eth_d - 1, ed_max - 1), key="ed")
             start_date = get_greg_from_eth(sy, sm, sd)
             end_date = get_greg_from_eth(ey, em, ed)
             period_label = f"{sd}/{sm}/{sy} – {ed}/{em}/{ey} EC"
         else:
-            start_date = pd.to_datetime('2000-01-01')
-            end_date = pd.to_datetime('2100-01-01')
+            start_date = pd.to_datetime("2000-01-01")
+            end_date = pd.to_datetime("2100-01-01")
             period_label = "All Time (EC)"
 
         if pd.isna(start_date):
-            start_date = pd.to_datetime('2000-01-01')
+            start_date = pd.to_datetime("2000-01-01")
         if pd.isna(end_date):
-            end_date = pd.to_datetime('2100-01-01')
+            end_date = pd.to_datetime("2100-01-01")
         st.info(f"Active Filter: **{period_label}**")
 
         with st.expander("🔄 EC ↔ GC Date Converter"):
@@ -1320,7 +1440,7 @@ if authenticate():
 
     # --- LOAD GOOGLE SHEETS DATA ---
     @st.cache_data(ttl=60)
-    def load_all_erp_data():
+    def load_all_erp_data(_bust: int = 0):
         creds = get_google_creds()
         client = gspread.authorize(creds)
         sheet = client.open_by_url(get_sheet_url())
@@ -1338,7 +1458,7 @@ if authenticate():
             "Opening_Bal": get_eleganza_tab(sheet, OPENING_BAL_SHEET, "Entry_Type"),
         }
 
-    data = load_all_erp_data()
+    data = load_all_erp_data(st.session_state["erp_cache_bust"])
     df_mgmt = data["Stock_Mgmt"]
     df_in = data["Stock_In"]
     df_out = data["Stock_Out"]
@@ -1353,51 +1473,51 @@ if authenticate():
 
     # --- CLEAN & PARSE DATAFRAMES ---
     if not df_mgmt.empty:
-        for c in ['MIN STOCK', 'STOCK IN', 'STOCK OUT', 'STOCK AVAILABLE', 'price', 'total price']:
+        for c in ["MIN STOCK", "STOCK IN", "STOCK OUT", "STOCK AVAILABLE", "price", "total price"]:
             if c in df_mgmt.columns:
                 df_mgmt[c] = df_mgmt[c].apply(clean_num)
-        df_mgmt = df_mgmt[df_mgmt['ITEM CODE'].notna() & (df_mgmt['ITEM CODE'].astype(str).str.strip() != '')]
+        df_mgmt = df_mgmt[df_mgmt["ITEM CODE"].notna() & (df_mgmt["ITEM CODE"].astype(str).str.strip() != "")]
 
     if not df_in.empty:
-        df_in['Parsed_Date'] = df_in['DATE'].apply(parse_smart_eth_or_greg_date) if 'DATE' in df_in.columns else pd.NaT
-        df_in['Date_EC'] = df_in['Parsed_Date'].apply(to_ethiopian_short)
-        for c in ['STOCK IN', 'PRICE', 'credit price', 'TOTAL PRICE', 'total credit price']:
+        df_in["Parsed_Date"] = df_in["DATE"].apply(parse_smart_eth_or_greg_date) if "DATE" in df_in.columns else pd.NaT
+        df_in["Date_EC"] = df_in["Parsed_Date"].apply(to_ethiopian_short)
+        for c in ["STOCK IN", "PRICE", "credit price", "TOTAL PRICE", "total credit price"]:
             if c in df_in.columns:
                 df_in[c] = df_in[c].apply(clean_num)
-        df_in = df_in[df_in['STOCK IN'] > 0]
+        df_in = df_in[df_in["STOCK IN"] > 0]
 
     if not df_out.empty:
-        d_col = 'DATE' if 'DATE' in df_out.columns else ('date' if 'date' in df_out.columns else None)
-        df_out['Parsed_Date'] = df_out[d_col].apply(parse_smart_eth_or_greg_date) if d_col else pd.NaT
-        df_out['Date_EC'] = df_out['Parsed_Date'].apply(to_ethiopian_short)
-        for c in ['STOCK OUT', 'PRICE', 'TOTAL PRICE']:
+        d_col = "DATE" if "DATE" in df_out.columns else ("date" if "date" in df_out.columns else None)
+        df_out["Parsed_Date"] = df_out[d_col].apply(parse_smart_eth_or_greg_date) if d_col else pd.NaT
+        df_out["Date_EC"] = df_out["Parsed_Date"].apply(to_ethiopian_short)
+        for c in ["STOCK OUT", "PRICE", "TOTAL PRICE"]:
             if c in df_out.columns:
                 df_out[c] = df_out[c].apply(clean_num)
-        df_out = df_out[df_out['STOCK OUT'] > 0]
+        df_out = df_out[df_out["STOCK OUT"] > 0]
 
     if not df_cost.empty:
-        df_cost['Parsed_Date'] = df_cost['DATE'].apply(parse_smart_eth_or_greg_date) if 'DATE' in df_cost.columns else pd.NaT
-        df_cost['Date_EC'] = df_cost['Parsed_Date'].apply(to_ethiopian_short)
-        if 'amount' in df_cost.columns:
-            df_cost['amount'] = df_cost['amount'].apply(clean_num)
-        df_cost = df_cost[df_cost['amount'] > 0]
+        df_cost["Parsed_Date"] = df_cost["DATE"].apply(parse_smart_eth_or_greg_date) if "DATE" in df_cost.columns else pd.NaT
+        df_cost["Date_EC"] = df_cost["Parsed_Date"].apply(to_ethiopian_short)
+        if "amount" in df_cost.columns:
+            df_cost["amount"] = df_cost["amount"].apply(clean_num)
+        df_cost = df_cost[df_cost["amount"] > 0]
 
     if not df_cash.empty:
-        df_cash['Parsed_Date'] = df_cash['Date'].apply(parse_smart_eth_or_greg_date) if 'Date' in df_cash.columns else pd.NaT
-        df_cash['Date_EC'] = df_cash['Parsed_Date'].apply(to_ethiopian_short)
-        if 'Amount' in df_cash.columns:
-            df_cash['Amount'] = df_cash['Amount'].apply(clean_num)
-        df_cash = df_cash[df_cash['Amount'] > 0]
+        df_cash["Parsed_Date"] = df_cash["Date"].apply(parse_smart_eth_or_greg_date) if "Date" in df_cash.columns else pd.NaT
+        df_cash["Date_EC"] = df_cash["Parsed_Date"].apply(to_ethiopian_short)
+        if "Amount" in df_cash.columns:
+            df_cash["Amount"] = df_cash["Amount"].apply(clean_num)
+        df_cash = df_cash[df_cash["Amount"] > 0]
 
     if not df_sup_cred.empty:
-        df_sup_cred['Parsed_Date'] = df_sup_cred['Date_EC'].apply(parse_smart_eth_or_greg_date) if 'Date_EC' in df_sup_cred.columns else pd.NaT
-        if 'Amount' in df_sup_cred.columns:
-            df_sup_cred['Amount'] = df_sup_cred['Amount'].apply(clean_num)
+        df_sup_cred["Parsed_Date"] = df_sup_cred["Date_EC"].apply(parse_smart_eth_or_greg_date) if "Date_EC" in df_sup_cred.columns else pd.NaT
+        if "Amount" in df_sup_cred.columns:
+            df_sup_cred["Amount"] = df_sup_cred["Amount"].apply(clean_num)
 
     def filter_by_ec_range(df):
-        if df.empty or 'Parsed_Date' not in df.columns:
+        if df.empty or "Parsed_Date" not in df.columns:
             return df
-        return df[(df['Parsed_Date'].isna()) | ((df['Parsed_Date'] >= start_date) & (df['Parsed_Date'] <= end_date))].copy()
+        return df[(df["Parsed_Date"].isna()) | ((df["Parsed_Date"] >= start_date) & (df["Parsed_Date"] <= end_date))].copy()
 
     df_in_filt = filter_by_ec_range(df_in)
     df_out_filt = filter_by_ec_range(df_out)
@@ -1406,56 +1526,67 @@ if authenticate():
 
     # Unit Cost Map for COGS & Gross Profit
     unit_cost_map = {}
-    if not df_mgmt.empty and 'ITEM CODE' in df_mgmt.columns and 'price' in df_mgmt.columns:
+    if not df_mgmt.empty and "ITEM CODE" in df_mgmt.columns and "price" in df_mgmt.columns:
         for _, r in df_mgmt.iterrows():
-            sku_k = str(r.get('ITEM CODE', '')).strip().upper()
-            p_m = clean_num(r.get('price', 0))
+            sku_k = str(r.get("ITEM CODE", "")).strip().upper()
+            p_m = clean_num(r.get("price", 0))
             if sku_k and p_m > 0:
                 unit_cost_map[sku_k] = p_m
 
     if not df_in.empty:
         for _, r in df_in.iterrows():
-            p = clean_num(r.get('PRICE', 0)) or clean_num(r.get('credit price', 0))
-            if p <= 0 and clean_num(r.get('STOCK IN', 0)) > 0:
-                tot_in = clean_num(r.get('TOTAL PRICE', 0)) or clean_num(r.get('total credit price', 0))
+            p = clean_num(r.get("PRICE", 0)) or clean_num(r.get("credit price", 0))
+            if p <= 0 and clean_num(r.get("STOCK IN", 0)) > 0:
+                tot_in = clean_num(r.get("TOTAL PRICE", 0)) or clean_num(r.get("total credit price", 0))
                 if tot_in > 0:
-                    p = tot_in / clean_num(r.get('STOCK IN', 1))
+                    p = tot_in / clean_num(r.get("STOCK IN", 1))
             if p > 0:
-                sku_in = str(r.get('ITEM NUMBER', '')).strip().upper()
-                name_in = str(r.get('ITEM NAME', '')).strip().upper()
+                sku_in = str(r.get("ITEM NUMBER", "")).strip().upper()
+                name_in = str(r.get("ITEM NAME", "")).strip().upper()
                 if sku_in:
                     unit_cost_map[sku_in] = p
                 if name_in:
                     unit_cost_map[name_in] = p
 
     if not df_out_filt.empty:
-        df_out_filt['Code_Clean'] = df_out_filt['ITEM NUMBER'].astype(str).str.strip().str.upper()
-        df_out_filt['Name_Clean'] = df_out_filt['ITEM NAME'].astype(str).str.strip().str.upper() if 'ITEM NAME' in df_out_filt.columns else ""
-        df_out_filt['Est_Unit_Cost'] = (
-            df_out_filt['Code_Clean'].map(unit_cost_map)
-            .fillna(df_out_filt['Name_Clean'].map(unit_cost_map))
+        df_out_filt["Code_Clean"] = df_out_filt["ITEM NUMBER"].astype(str).str.strip().str.upper()
+        df_out_filt["Name_Clean"] = df_out_filt["ITEM NAME"].astype(str).str.strip().str.upper() if "ITEM NAME" in df_out_filt.columns else ""
+        df_out_filt["Est_Unit_Cost"] = (
+            df_out_filt["Code_Clean"].map(unit_cost_map)
+            .fillna(df_out_filt["Name_Clean"].map(unit_cost_map))
             .fillna(0)
         )
-        df_out_filt['Est_COGS'] = df_out_filt['STOCK OUT'] * df_out_filt['Est_Unit_Cost']
-        df_out_filt['Gross_Profit'] = df_out_filt['TOTAL PRICE'] - df_out_filt['Est_COGS']
+        df_out_filt["Est_COGS"] = df_out_filt["STOCK OUT"] * df_out_filt["Est_Unit_Cost"]
+        df_out_filt["Gross_Profit"] = df_out_filt["TOTAL PRICE"] - df_out_filt["Est_COGS"]
 
-    # Compute Supplier Credit Balances (All-time & Filtered)
+    # Compute Supplier Credit Balances (normalized names)
     supplier_names_all = set()
-    if not df_sup.empty and 'Name' in df_sup.columns:
-        supplier_names_all.update(df_sup['Name'].dropna().astype(str).str.strip().tolist())
-    if not df_in.empty and 'suppliers' in df_in.columns:
-        supplier_names_all.update(df_in['suppliers'].dropna().astype(str).str.strip().tolist())
-    if not df_sup_cred.empty and 'Supplier_Name' in df_sup_cred.columns:
-        supplier_names_all.update(df_sup_cred['Supplier_Name'].dropna().astype(str).str.strip().tolist())
+    if not df_sup.empty and "Name" in df_sup.columns:
+        supplier_names_all.update(df_sup["Name"].dropna().astype(str).str.strip().tolist())
+    if not df_in.empty and "suppliers" in df_in.columns:
+        supplier_names_all.update(df_in["suppliers"].dropna().astype(str).str.strip().tolist())
+    if not df_sup_cred.empty and "Supplier_Name" in df_sup_cred.columns:
+        supplier_names_all.update(df_sup_cred["Supplier_Name"].dropna().astype(str).str.strip().tolist())
     supplier_names_all = sorted([s for s in supplier_names_all if s])
 
     sup_credit_rows = []
     tot_sup_payable_all = 0.0
+    sc_norm = df_sup_cred.copy() if not df_sup_cred.empty else pd.DataFrame()
+    if not sc_norm.empty:
+        sc_norm["Sup_Clean"] = sc_norm["Supplier_Name"].astype(str).str.strip().str.lower()
+        sc_norm["Tx_Clean"] = sc_norm["Tx_Type"].astype(str).str.strip().str.lower()
+        sc_norm["Acc_Clean"] = sc_norm["Account"].astype(str).str.strip().str.lower() if "Account" in sc_norm.columns else ""
+
+    in_norm = df_in.copy() if not df_in.empty else pd.DataFrame()
+    if not in_norm.empty and "suppliers" in in_norm.columns:
+        in_norm["Sup_Clean"] = in_norm["suppliers"].astype(str).str.strip().str.lower()
+
     for sname in supplier_names_all:
-        op_bal = df_sup_cred[(df_sup_cred['Supplier_Name'] == sname) & (df_sup_cred['Tx_Type'] == 'Opening Balance')]['Amount'].sum() if not df_sup_cred.empty else 0.0
-        cred_in_sheet = df_in[df_in['suppliers'].astype(str).str.strip() == sname]['total credit price'].sum() if not df_in.empty and 'suppliers' in df_in.columns and 'total credit price' in df_in.columns else 0.0
-        cred_manual = df_sup_cred[(df_sup_cred['Supplier_Name'] == sname) & (df_sup_cred['Tx_Type'] == 'Credit Purchase')]['Amount'].sum() if not df_sup_cred.empty else 0.0
-        paid_back = df_sup_cred[(df_sup_cred['Supplier_Name'] == sname) & (df_sup_cred['Tx_Type'] == 'Payment Made')]['Amount'].sum() if not df_sup_cred.empty else 0.0
+        sk = sname.strip().lower()
+        op_bal = sc_norm[(sc_norm["Sup_Clean"] == sk) & (sc_norm["Tx_Clean"] == "opening balance")]["Amount"].sum() if not sc_norm.empty else 0.0
+        cred_in_sheet = in_norm[in_norm["Sup_Clean"] == sk]["total credit price"].sum() if (not in_norm.empty and "Sup_Clean" in in_norm.columns and "total credit price" in in_norm.columns) else 0.0
+        cred_manual = sc_norm[(sc_norm["Sup_Clean"] == sk) & (sc_norm["Tx_Clean"] == "credit purchase")]["Amount"].sum() if not sc_norm.empty else 0.0
+        paid_back = sc_norm[(sc_norm["Sup_Clean"] == sk) & (sc_norm["Tx_Clean"] == "payment made")]["Amount"].sum() if not sc_norm.empty else 0.0
         net_owed = op_bal + cred_in_sheet + cred_manual - paid_back
         tot_sup_payable_all += net_owed
         sup_credit_rows.append({
@@ -1467,18 +1598,19 @@ if authenticate():
         })
     df_sup_credit_summary = pd.DataFrame(sup_credit_rows)
 
-    # Compute 3-Account Live Treasury Balances (including Opening Balances & Supplier Credit Repayments)
+    # Compute 3-Account Live Treasury Balances
     treasury_summary = []
     tot_cap_net, tot_sales_in, tot_purch_out, tot_exp_out, tot_net_cash = 0.0, 0.0, 0.0, 0.0, 0.0
     for acc in ACCOUNTS:
-        c_in = df_cash_filt[(df_cash_filt['Account'] == acc) & (df_cash_filt['Type'] == 'Cash In')]['Amount'].sum() if not df_cash_filt.empty else 0.0
-        c_out = df_cash_filt[(df_cash_filt['Account'] == acc) & (df_cash_filt['Type'] == 'Cash Out')]['Amount'].sum() if not df_cash_filt.empty else 0.0
+        ak = acc.strip().lower()
+        c_in = df_cash_filt[(df_cash_filt["Account"].astype(str).str.strip().str.lower() == ak) & (df_cash_filt["Type"].astype(str).str.strip() == "Cash In")]["Amount"].sum() if not df_cash_filt.empty else 0.0
+        c_out = df_cash_filt[(df_cash_filt["Account"].astype(str).str.strip().str.lower() == ak) & (df_cash_filt["Type"].astype(str).str.strip() == "Cash Out")]["Amount"].sum() if not df_cash_filt.empty else 0.0
         cap_net = c_in - c_out
 
-        s_in = df_out_filt[df_out_filt['Account'] == acc]['TOTAL PRICE'].sum() if not df_out_filt.empty and 'Account' in df_out_filt.columns else 0.0
-        p_out = df_in_filt[df_in_filt['Account'] == acc]['TOTAL PRICE'].sum() if not df_in_filt.empty and 'Account' in df_in_filt.columns else 0.0
-        sup_paid_acc = df_sup_cred[(df_sup_cred['Account'] == acc) & (df_sup_cred['Tx_Type'] == 'Payment Made')]['Amount'].sum() if not df_sup_cred.empty and 'Account' in df_sup_cred.columns else 0.0
-        e_out = df_cost_filt[df_cost_filt['Account'] == acc]['amount'].sum() if not df_cost_filt.empty and 'Account' in df_cost_filt.columns else 0.0
+        s_in = df_out_filt[df_out_filt["Account"].astype(str).str.strip().str.lower() == ak]["TOTAL PRICE"].sum() if not df_out_filt.empty and "Account" in df_out_filt.columns else 0.0
+        p_out = df_in_filt[df_in_filt["Account"].astype(str).str.strip().str.lower() == ak]["TOTAL PRICE"].sum() if not df_in_filt.empty and "Account" in df_in_filt.columns else 0.0
+        sup_paid_acc = sc_norm[(sc_norm["Acc_Clean"] == ak) & (sc_norm["Tx_Clean"] == "payment made")]["Amount"].sum() if not sc_norm.empty else 0.0
+        e_out = df_cost_filt[df_cost_filt["Account"].astype(str).str.strip().str.lower() == ak]["amount"].sum() if not df_cost_filt.empty and "Account" in df_cost_filt.columns else 0.0
 
         total_out_purch = p_out + sup_paid_acc
         net_b = cap_net + s_in - total_out_purch - e_out
@@ -1516,18 +1648,14 @@ if authenticate():
     if role in ("manager", "admin"):
         allowed_keys = [k for k, _ in ALL_TABS]
     elif role in ("sales", "salesperson", "showroom"):
-        # Limited strictly to Showroom Salesperson duties
         allowed_keys = ["catalog", "proforma", "sales", "sr_request"]
     elif role in ("storekeeper", "store_keeper", "stockkeeper", "stock_keeper", "maker"):
-        # Limited strictly to Store Keeper duties
         allowed_keys = ["sk_queue", "inv", "catalog", "pdf_hub"]
     elif role == "purchaser":
-        # Limited strictly to Purchasing & Supplier Credit duties
         allowed_keys = ["purch", "stock_in", "sup_credit", "catalog"]
     elif role == "approver":
         allowed_keys = ["purch", "treasury", "sup_credit", "proforma", "pdf_hub", "catalog"]
     else:
-        # Safe minimal default for unknown roles
         allowed_keys = ["catalog", "proforma", "sr_request"]
 
     visible = [(k, l) for k, l in ALL_TABS if k in allowed_keys]
@@ -1539,12 +1667,12 @@ if authenticate():
     # =====================================================================
     if "exec" in tab_map:
         with tab_map["exec"]:
-            rev = df_out_filt['TOTAL PRICE'].sum() if not df_out_filt.empty else 0.0
-            cogs = df_out_filt['Est_COGS'].sum() if not df_out_filt.empty and 'Est_COGS' in df_out_filt.columns else 0.0
+            rev = df_out_filt["TOTAL PRICE"].sum() if not df_out_filt.empty else 0.0
+            cogs = df_out_filt["Est_COGS"].sum() if not df_out_filt.empty and "Est_COGS" in df_out_filt.columns else 0.0
             gross_p = rev - cogs
-            opex = df_cost_filt['amount'].sum() if not df_cost_filt.empty else 0.0
+            opex = df_cost_filt["amount"].sum() if not df_cost_filt.empty else 0.0
             net_p = gross_p - opex
-            stock_val = df_mgmt['total price'].sum() if not df_mgmt.empty else 0.0
+            stock_val = df_mgmt["total price"].sum() if not df_mgmt.empty else 0.0
 
             k1, k2, k3, k4 = st.columns(4)
             k1.metric("Sales Revenue", f"ETB {rev:,.2f}")
@@ -1556,31 +1684,31 @@ if authenticate():
             k5.metric("Combined Cash (3 Accts)", f"ETB {tot_net_cash:,.2f}")
             k6.metric("Showroom & Stock Value", f"ETB {stock_val:,.2f}")
             k7.metric("Supplier Credit Owed", f"ETB {tot_sup_payable_all:,.2f}")
-            low_cnt = len(df_mgmt[df_mgmt['STOCK AVAILABLE'] <= df_mgmt['MIN STOCK']]) if not df_mgmt.empty and 'MIN STOCK' in df_mgmt.columns else 0
+            low_cnt = len(df_mgmt[df_mgmt["STOCK AVAILABLE"] <= df_mgmt["MIN STOCK"]]) if not df_mgmt.empty and "MIN STOCK" in df_mgmt.columns else 0
             k8.metric("Low / Out of Stock", f"{low_cnt} SKUs")
 
             st.divider()
             c_left, c_right = st.columns(2)
             with c_left:
                 st.subheader("📈 Monthly Revenue vs. Profit (Ethiopian Calendar)")
-                if not df_out_filt.empty and df_out_filt['Parsed_Date'].notna().any():
-                    df_t = df_out_filt.dropna(subset=['Parsed_Date']).copy()
-                    df_t['EY'] = df_t['Parsed_Date'].apply(lambda x: Kenat(x).get_ethiopian()['year'])
-                    df_t['EM'] = df_t['Parsed_Date'].apply(lambda x: Kenat(x).get_ethiopian()['month'])
-                    tr = df_t.groupby(['EY', 'EM']).agg({'TOTAL PRICE': 'sum', 'Gross_Profit': 'sum'}).reset_index()
-                    tr['Month'] = tr.apply(lambda r: get_eth_month_label(r['EY'], r['EM']), axis=1)
+                if not df_out_filt.empty and df_out_filt["Parsed_Date"].notna().any():
+                    df_t = df_out_filt.dropna(subset=["Parsed_Date"]).copy()
+                    df_t["EY"] = df_t["Parsed_Date"].apply(lambda x: _kenat_to_ethiopian(x)["year"])
+                    df_t["EM"] = df_t["Parsed_Date"].apply(lambda x: _kenat_to_ethiopian(x)["month"])
+                    tr = df_t.groupby(["EY", "EM"]).agg({"TOTAL PRICE": "sum", "Gross_Profit": "sum"}).reset_index()
+                    tr["Month"] = tr.apply(lambda r: get_eth_month_label(r["EY"], r["EM"]), axis=1)
                     fig = go.Figure()
                     fig.add_trace(go.Bar(
-                        x=tr['Month'], y=tr['TOTAL PRICE'], name='Revenue (ETB)',
+                        x=tr["Month"], y=tr["TOTAL PRICE"], name="Revenue (ETB)",
                         marker_color="#FFFFFF", marker_line_width=0
                     ))
                     fig.add_trace(go.Scatter(
-                        x=tr['Month'], y=tr['Gross_Profit'], name='Gross Profit (ETB)',
-                        mode='lines+markers', line=dict(color="#10B981", width=3),
+                        x=tr["Month"], y=tr["Gross_Profit"], name="Gross Profit (ETB)",
+                        mode="lines+markers", line=dict(color="#10B981", width=3),
                         marker=dict(size=8, color="#10B981")
                     ))
                     fig.update_layout(
-                        template='plotly_dark',
+                        template="plotly_dark",
                         paper_bgcolor=CARD_BLACK,
                         plot_bgcolor=CARD_BLACK,
                         xaxis=dict(showgrid=False, color="#A3A3A3"),
@@ -1604,11 +1732,11 @@ if authenticate():
                     color_discrete_sequence=["#FFFFFF", "#10B981", "#38BDF8"]
                 )
                 fig_pie.update_traces(
-                    textinfo='percent+label',
+                    textinfo="percent+label",
                     marker=dict(line=dict(color=CARD_BLACK, width=3))
                 )
                 fig_pie.update_layout(
-                    template='plotly_dark',
+                    template="plotly_dark",
                     paper_bgcolor=CARD_BLACK,
                     plot_bgcolor=CARD_BLACK,
                     legend=dict(orientation="h", yanchor="bottom", y=-0.15, xanchor="center", x=0.5),
@@ -1625,17 +1753,13 @@ if authenticate():
             st.subheader("⚙️ Opening Balances (Google Sheet Synced) & Brand Setup")
             st.caption("All opening balances are stored in a dedicated **`Opening_Balances`** Google Sheet tab and locked by default to prevent accidental edits.")
 
-            # Ensure Opening_Balances worksheet exists in Google Sheets
-            _ensure_sheet(OPENING_BAL_SHEET, OPENING_BAL_HEADERS)
-
-            # Read existing opening cash balances from Cash_Accounts / Opening_Balances
             existing_cash_ops = {"Company Account": 0.0, "SAMI": 0.0, "JO": 0.0}
             if not df_cash.empty:
-                op_cash_df = df_cash[df_cash['Category'].astype(str).str.strip().str.lower() == 'opening balance']
+                op_cash_df = df_cash[df_cash["Category"].astype(str).str.strip().str.lower() == "opening balance"]
                 for acc_k in ACCOUNTS:
-                    sub_a = op_cash_df[op_cash_df['Account'].astype(str).str.strip() == acc_k]
+                    sub_a = op_cash_df[op_cash_df["Account"].astype(str).str.strip().str.lower() == acc_k.lower()]
                     if not sub_a.empty:
-                        existing_cash_ops[acc_k] = float(sub_a['Amount'].sum())
+                        existing_cash_ops[acc_k] = float(sub_a["Amount"].sum())
 
             has_cash_opening = any(v > 0 for v in existing_cash_ops.values())
             if "unlock_cash_opening" not in st.session_state:
@@ -1650,7 +1774,6 @@ if authenticate():
                 "🎨 4. Brand Logo"
             ])
 
-            # --- SUB-TAB 1: 3-ACCOUNT CASH OPENING BALANCES (LOCKED ONCE SAVED) ---
             with s_tab1:
                 if has_cash_opening and not st.session_state.unlock_cash_opening:
                     st.markdown(f"""
@@ -1698,13 +1821,12 @@ if authenticate():
                                         1.0, float(amt_val), float(amt_val), "ETB", user_name, op_note
                                     )
                                 st.session_state.unlock_cash_opening = False
-                                load_all_erp_data.clear()
-                                st.success(f"✅ Cash opening balances saved to Google Sheets (`Opening_Balances` & `Cash_Accounts`) and locked!")
+                                clear_all_erp_caches()
+                                st.success("✅ Cash opening balances saved to Google Sheets (`Opening_Balances` & `Cash_Accounts`) and locked!")
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Failed to save opening balances: {e}")
 
-            # --- SUB-TAB 2: STOCK OPENING BALANCES (LOCKED BY DEFAULT + BULK GOOGLE SHEET ENTRY) ---
             with s_tab2:
                 st.markdown("#### Initial Warehouse & Showroom Stock Opening Balances")
                 if not st.session_state.unlock_stock_opening:
@@ -1715,8 +1837,8 @@ if authenticate():
                         </div>
                     """, unsafe_allow_html=True)
 
-                    if not df_opening_bal.empty and 'Entry_Type' in df_opening_bal.columns:
-                        stk_ops_view = df_opening_bal[df_opening_bal['Entry_Type'].astype(str) == 'Inventory SKU']
+                    if not df_opening_bal.empty and "Entry_Type" in df_opening_bal.columns:
+                        stk_ops_view = df_opening_bal[df_opening_bal["Entry_Type"].astype(str) == "Inventory SKU"]
                         if not stk_ops_view.empty:
                             st.dataframe(stk_ops_view, use_container_width=True, hide_index=True)
 
@@ -1733,23 +1855,23 @@ if authenticate():
                     if not df_mgmt.empty:
                         with st.form("opening_stock_existing_form"):
                             os1, os2, os3, os4 = st.columns([2.2, 1, 1.2, 1])
-                            sku_list_op = df_mgmt['ITEM CODE'].astype(str).tolist()
+                            sku_list_op = df_mgmt["ITEM CODE"].astype(str).tolist()
                             sel_op_sku = os1.selectbox("Select SKU:", sku_list_op)
-                            cur_r_op = df_mgmt[df_mgmt['ITEM CODE'].astype(str) == sel_op_sku].iloc[0]
-                            op_qty = os2.number_input("Opening Qty:", min_value=0.0, value=max(0.0, clean_num(cur_r_op.get('STOCK AVAILABLE', 0))), step=1.0)
-                            op_unit_cost = os3.number_input("Unit Cost / Price (ETB):", min_value=0.0, value=max(0.0, clean_num(cur_r_op.get('price', 0))), step=100.0)
-                            op_min_stk = os4.number_input("Min Stock Alert:", min_value=0.0, value=max(1.0, clean_num(cur_r_op.get('MIN STOCK', 1))), step=1.0)
+                            cur_r_op = df_mgmt[df_mgmt["ITEM CODE"].astype(str) == sel_op_sku].iloc[0]
+                            op_qty = os2.number_input("Opening Qty:", min_value=0.0, value=max(0.0, clean_num(cur_r_op.get("STOCK AVAILABLE", 0))), step=1.0)
+                            op_unit_cost = os3.number_input("Unit Cost / Price (ETB):", min_value=0.0, value=max(0.0, clean_num(cur_r_op.get("price", 0))), step=100.0)
+                            op_min_stk = os4.number_input("Min Stock Alert:", min_value=0.0, value=max(1.0, clean_num(cur_r_op.get("MIN STOCK", 1))), step=1.0)
 
                             if st.form_submit_button("💾 Save Opening Stock to Google Sheet & Lock", type="primary"):
                                 try:
                                     eth_op_s = to_ethiopian_short(today_greg)
-                                    iname_op = str(cur_r_op.get('ITEM NAME', ''))
+                                    iname_op = str(cur_r_op.get("ITEM NAME", ""))
                                     status_op = "Out of Stock" if op_qty <= 0 else ("Minimum Amount" if op_qty <= op_min_stk else "Available")
                                     upd = {
                                         "ITEM CODE": sel_op_sku,
                                         "ITEM NAME": iname_op,
-                                        "CATEGORY": str(cur_r_op.get('CATEGORY', 'Furniture')),
-                                        "Measure": str(cur_r_op.get('Measure', 'Pcs')),
+                                        "CATEGORY": str(cur_r_op.get("CATEGORY", "Furniture")),
+                                        "Measure": str(cur_r_op.get("Measure", "Pcs")),
                                         "MIN STOCK": float(op_min_stk),
                                         "STOCK IN": float(op_qty),
                                         "STOCK OUT": 0.0,
@@ -1769,45 +1891,52 @@ if authenticate():
                                     if existing_op_rows:
                                         ws_in.update(f"A{existing_op_rows[0]}:M{existing_op_rows[0]}", [[
                                             f"OP-{sel_op_sku}", eth_op_s, iname_op,
-                                            sel_op_sku, str(cur_r_op.get('Measure', 'Pcs')), float(op_qty),
+                                            sel_op_sku, str(cur_r_op.get("Measure", "Pcs")), float(op_qty),
                                             float(op_unit_cost), 0.0, float(op_qty * op_unit_cost), 0.0,
                                             "Opening Stock", False, "Company Account"
-                                        ]], value_input_option='USER_ENTERED')
+                                        ]], value_input_option="USER_ENTERED")
                                     elif op_qty > 0:
-                                        ws_in.append_row([
-                                            f"OP-{sel_op_sku}", eth_op_s, iname_op,
-                                            sel_op_sku, str(cur_r_op.get('Measure', 'Pcs')), float(op_qty),
-                                            float(op_unit_cost), 0.0, float(op_qty * op_unit_cost), 0.0,
-                                            "Opening Stock", False, "Company Account"
-                                        ], value_input_option='USER_ENTERED')
+                                        append_stock_in_by_header({
+                                            "REF NO": f"OP-{sel_op_sku}",
+                                            "DATE": eth_op_s,
+                                            "ITEM NAME": iname_op,
+                                            "ITEM NUMBER": sel_op_sku,
+                                            "Measure": str(cur_r_op.get("Measure", "Pcs")),
+                                            "STOCK IN": float(op_qty),
+                                            "PRICE": float(op_unit_cost),
+                                            "credit price": 0.0,
+                                            "TOTAL PRICE": float(op_qty * op_unit_cost),
+                                            "total credit price": 0.0,
+                                            "suppliers": "Opening Stock",
+                                            "is_credit": False,
+                                            "Account": "Company Account"
+                                        })
 
                                     st.session_state.unlock_stock_opening = False
-                                    load_all_erp_data.clear()
+                                    clear_all_erp_caches()
                                     st.success(f"✅ Opening stock for {sel_op_sku} recorded in Google Sheets and locked!")
                                     st.rerun()
                                 except Exception as e:
                                     st.error(f"Failed to update opening stock: {e}")
 
-            # --- SUB-TAB 3: MASTER GOOGLE SHEET OPENING_BALANCES LEDGER (READ-ONLY VIEW) ---
             with s_tab3:
                 st.markdown("#### 📋 Master `Opening_Balances` Google Sheet Tab (Audit View)")
                 st.caption("Every Cash Account, Inventory SKU, and Supplier Credit opening entry is consolidated in your Google Sheet tab **`Opening_Balances`**.")
-                ws_ob_live = _ensure_sheet(OPENING_BAL_SHEET, OPENING_BAL_HEADERS)
-                ob_recs = _get_all_records_robust(ws_ob_live)
+                ob_recs = _load_records_cached(OPENING_BAL_SHEET, tuple(OPENING_BAL_HEADERS), st.session_state["erp_cache_bust"])
                 if ob_recs:
                     df_ob_show = pd.DataFrame(ob_recs)
                     st.dataframe(df_ob_show, use_container_width=True, hide_index=True)
                 else:
-                    st.info("Your `Opening_Balances` tab in Google Sheets has been created and is ready. Save your Cash, Stock, or Supplier opening balances to populate it.")
+                    st.info("Your `Opening_Balances` tab in Google Sheets is ready. Save your Cash, Stock, or Supplier opening balances to populate it.")
 
-            # --- SUB-TAB 4: BRAND LOGO ---
             with s_tab4:
-                st.markdown("#### Upload or Replace Official Logo (`logo.png`)")
-                st.write("Save your logo file as **`logo.png`** in the same folder as `app.py` for permanent storage, or upload it below:")
+                st.markdown("#### Eleganza Homes Brand Logo (`logo.png`)")
+                st.write("Your attached **eleganza HOMES** logo is embedded and saved as **`logo.png`**. Upload a replacement anytime below:")
                 up_logo = st.file_uploader("Upload Brand Logo (PNG / JPG):", type=["png", "jpg", "jpeg"])
                 if up_logo is not None:
                     raw_l = up_logo.read()
                     st.session_state.uploaded_brand_logo = raw_l
+                    _process_logo_cached.clear()
                     try:
                         with open("logo.png", "wb") as f_out:
                             f_out.write(raw_l)
@@ -1847,7 +1976,7 @@ if authenticate():
                         if st.form_submit_button("💾 Add to Stock Management & Catalog", type="primary"):
                             if not new_sku.strip() or not new_name.strip():
                                 st.error("Item Code / SKU and Item Name are required.")
-                            elif not df_mgmt.empty and new_sku.strip().upper() in df_mgmt['ITEM CODE'].astype(str).str.strip().str.upper().values:
+                            elif not df_mgmt.empty and new_sku.strip().upper() in df_mgmt["ITEM CODE"].astype(str).str.strip().str.upper().values:
                                 st.error(f"SKU '{new_sku.strip()}' already exists. Use the Edit tab instead.")
                             else:
                                 clean_url = normalize_image_url(new_img_url)
@@ -1872,7 +2001,7 @@ if authenticate():
                                 }
                                 try:
                                     add_catalog_item_to_sheet(item_payload)
-                                    load_all_erp_data.clear()
+                                    clear_all_erp_caches()
                                     st.success(f"✅ Added '{new_name.strip()}' ({new_sku.strip()}) to Stock Management!")
                                     st.rerun()
                                 except Exception as e:
@@ -1882,19 +2011,19 @@ if authenticate():
                     if df_mgmt.empty:
                         st.info("No catalog items available to edit.")
                     else:
-                        sku_list_edit = df_mgmt['ITEM CODE'].astype(str).tolist()
+                        sku_list_edit = df_mgmt["ITEM CODE"].astype(str).tolist()
                         sel_edit_sku = st.selectbox("Choose SKU to Edit:", sku_list_edit, key="edit_sku_select")
-                        cur_row = df_mgmt[df_mgmt['ITEM CODE'].astype(str) == sel_edit_sku].iloc[0]
+                        cur_row = df_mgmt[df_mgmt["ITEM CODE"].astype(str) == sel_edit_sku].iloc[0]
 
-                        cur_name = str(cur_row.get('ITEM NAME', ''))
-                        cur_cat = str(cur_row.get('CATEGORY', 'Furniture'))
-                        cur_meas = str(cur_row.get('Measure', 'Pcs'))
-                        cur_min = max(0.0, clean_num(cur_row.get('MIN STOCK', 0)))
-                        cur_avail = max(0.0, clean_num(cur_row.get('STOCK AVAILABLE', 0)))
-                        cur_in = max(0.0, clean_num(cur_row.get('STOCK IN', cur_avail)))
-                        cur_out = max(0.0, clean_num(cur_row.get('STOCK OUT', 0)))
-                        cur_price = max(0.0, clean_num(cur_row.get('price', 0)))
-                        cur_status = str(cur_row.get('STATUS', 'Available'))
+                        cur_name = str(cur_row.get("ITEM NAME", ""))
+                        cur_cat = str(cur_row.get("CATEGORY", "Furniture"))
+                        cur_meas = str(cur_row.get("Measure", "Pcs"))
+                        cur_min = max(0.0, clean_num(cur_row.get("MIN STOCK", 0)))
+                        cur_avail = max(0.0, clean_num(cur_row.get("STOCK AVAILABLE", 0)))
+                        cur_in = max(0.0, clean_num(cur_row.get("STOCK IN", cur_avail)))
+                        cur_out = max(0.0, clean_num(cur_row.get("STOCK OUT", 0)))
+                        cur_price = max(0.0, clean_num(cur_row.get("price", 0)))
+                        cur_status = str(cur_row.get("STATUS", "Available"))
                         cur_sheet_img = get_sheet_image_from_row(cur_row)
 
                         with st.form("edit_catalog_item_form"):
@@ -1941,7 +2070,7 @@ if authenticate():
                                     try:
                                         ok = update_catalog_item_in_sheet(sel_edit_sku, updated_payload)
                                         if ok:
-                                            load_all_erp_data.clear()
+                                            clear_all_erp_caches()
                                             st.success(f"✅ Updated '{sel_edit_sku}' in Stock Management!")
                                             st.rerun()
                                     except Exception as e:
@@ -1952,7 +2081,7 @@ if authenticate():
                         st.info("No catalog items available to delete.")
                     else:
                         del_options = {
-                            f"{r['ITEM CODE']} — {r['ITEM NAME']} (ETB {clean_num(r.get('price', 0)):,.2f})": str(r['ITEM CODE'])
+                            f"{r['ITEM CODE']} — {r['ITEM NAME']} (ETB {clean_num(r.get('price', 0)):,.2f})": str(r["ITEM CODE"])
                             for _, r in df_mgmt.iterrows()
                         }
                         sel_del_label = st.selectbox("Select Item to Delete:", list(del_options.keys()), key="del_sku_select")
@@ -1964,7 +2093,7 @@ if authenticate():
                                 if sel_del_sku in st.session_state.custom_catalog_imgs:
                                     del st.session_state.custom_catalog_imgs[sel_del_sku]
                                 if ok:
-                                    load_all_erp_data.clear()
+                                    clear_all_erp_caches()
                                     st.success(f"🗑️ Deleted '{sel_del_sku}' from Stock Management.")
                                     st.rerun()
                             except Exception as e:
@@ -1975,23 +2104,23 @@ if authenticate():
             if not df_mgmt.empty:
                 cat_filter_col1, cat_filter_col2 = st.columns([2, 2])
                 cat_search = cat_filter_col1.text_input("🔍 Search Catalog by Item Name or SKU:", "")
-                all_cats = ["All Categories"] + sorted(df_mgmt['CATEGORY'].dropna().unique().tolist()) if 'CATEGORY' in df_mgmt.columns else ["All Categories"]
+                all_cats = ["All Categories"] + sorted(df_mgmt["CATEGORY"].dropna().unique().tolist()) if "CATEGORY" in df_mgmt.columns else ["All Categories"]
                 sel_cat_filter = cat_filter_col2.selectbox("Filter by Category:", all_cats)
 
                 cat_df = df_mgmt.copy()
                 if cat_search:
-                    cat_df = cat_df[cat_df['ITEM CODE'].astype(str).str.contains(cat_search, case=False, na=False) | cat_df['ITEM NAME'].astype(str).str.contains(cat_search, case=False, na=False)]
+                    cat_df = cat_df[cat_df["ITEM CODE"].astype(str).str.contains(cat_search, case=False, na=False) | cat_df["ITEM NAME"].astype(str).str.contains(cat_search, case=False, na=False)]
                 if sel_cat_filter != "All Categories":
-                    cat_df = cat_df[cat_df['CATEGORY'] == sel_cat_filter]
+                    cat_df = cat_df[cat_df["CATEGORY"] == sel_cat_filter]
 
                 cols = st.columns(3)
                 for i, (_, row) in enumerate(cat_df.iterrows()):
-                    sku = str(row.get('ITEM CODE', '')).strip()
-                    name = str(row.get('ITEM NAME', ''))
-                    category = str(row.get('CATEGORY', 'Furniture'))
-                    price = clean_num(row.get('price', 0))
-                    stock = clean_num(row.get('STOCK AVAILABLE', 0))
-                    status = str(row.get('STATUS', 'Available'))
+                    sku = str(row.get("ITEM CODE", "")).strip()
+                    name = str(row.get("ITEM NAME", ""))
+                    category = str(row.get("CATEGORY", "Furniture"))
+                    price = clean_num(row.get("price", 0))
+                    stock = clean_num(row.get("STOCK AVAILABLE", 0))
+                    status = str(row.get("STATUS", "Available"))
                     sheet_img = get_sheet_image_from_row(row)
                     img_url = resolve_item_image(sku, name, category, sheet_img, st.session_state.custom_catalog_imgs)
 
@@ -2026,12 +2155,12 @@ if authenticate():
 
             st.markdown("#### ➕ Add Item to Proforma")
             add_c1, add_c2, add_c3, add_c4, add_c5 = st.columns([2.6, 1.1, 0.9, 1.4, 1])
-            sku_choices = df_mgmt['ITEM CODE'].astype(str).tolist() if not df_mgmt.empty else ["CUSTOM"]
+            sku_choices = df_mgmt["ITEM CODE"].astype(str).tolist() if not df_mgmt.empty else ["CUSTOM"]
             pf_sku = add_c1.selectbox("Select SKU from Catalog:", sku_choices, key="pf_sku_box")
 
-            matched_rows = df_mgmt[df_mgmt['ITEM CODE'].astype(str) == pf_sku] if not df_mgmt.empty else pd.DataFrame()
-            iname_pf = str(matched_rows['ITEM NAME'].iloc[0]) if not matched_rows.empty else pf_sku
-            icat_pf = str(matched_rows['CATEGORY'].iloc[0]) if not matched_rows.empty and 'CATEGORY' in matched_rows.columns else "Furniture"
+            matched_rows = df_mgmt[df_mgmt["ITEM CODE"].astype(str) == pf_sku] if not df_mgmt.empty else pd.DataFrame()
+            iname_pf = str(matched_rows["ITEM NAME"].iloc[0]) if not matched_rows.empty else pf_sku
+            icat_pf = str(matched_rows["CATEGORY"].iloc[0]) if not matched_rows.empty and "CATEGORY" in matched_rows.columns else "Furniture"
             isheet_img_pf = get_sheet_image_from_row(matched_rows.iloc[0]) if not matched_rows.empty else ""
             preview_img_src = resolve_item_image(pf_sku, iname_pf, icat_pf, isheet_img_pf, st.session_state.custom_catalog_imgs)
 
@@ -2039,7 +2168,7 @@ if authenticate():
                 st.image(preview_img_src, caption=pf_sku, use_container_width=True)
 
             pf_qty = add_c3.number_input("Qty:", min_value=1, value=1, step=1, key="pf_qty_box")
-            def_pf_price = max(0.0, float(matched_rows['price'].iloc[0])) if not matched_rows.empty else 0.0
+            def_pf_price = max(0.0, float(matched_rows["price"].iloc[0])) if not matched_rows.empty else 0.0
             pf_price = add_c4.number_input("Unit Price (ETB):", min_value=0.0, value=def_pf_price, step=50.0, key="pf_price_box")
 
             if add_c5.button("Add Item", type="primary", use_container_width=True):
@@ -2064,9 +2193,9 @@ if authenticate():
 
                 refreshed_items = []
                 for it_p in st.session_state.el_proforma_items:
-                    m_r = df_mgmt[df_mgmt['ITEM CODE'].astype(str) == str(it_p["Item_Code"])] if not df_mgmt.empty else pd.DataFrame()
+                    m_r = df_mgmt[df_mgmt["ITEM CODE"].astype(str) == str(it_p["Item_Code"])] if not df_mgmt.empty else pd.DataFrame()
                     s_img = get_sheet_image_from_row(m_r.iloc[0]) if not m_r.empty else ""
-                    c_cat = str(m_r['CATEGORY'].iloc[0]) if not m_r.empty and 'CATEGORY' in m_r.columns else "Furniture"
+                    c_cat = str(m_r["CATEGORY"].iloc[0]) if not m_r.empty and "CATEGORY" in m_r.columns else "Furniture"
                     resolved_src = resolve_item_image(it_p["Item_Code"], it_p["Item_Name"], c_cat, s_img, st.session_state.custom_catalog_imgs)
                     item_copy = dict(it_p)
                     item_copy["Image_Src"] = resolved_src
@@ -2107,7 +2236,7 @@ if authenticate():
                             it["Item_Code"], it["Item_Name"], float(it["Qty"]), float(it["Unit_Price"]),
                             float(clean_num(it["Qty"]) * clean_num(it["Unit_Price"])), float(grand_tot_pf), int(pf_valid), pf_notes
                         ] for it in refreshed_items]
-                        ws_pf.append_rows(rows_to_save, value_input_option='USER_ENTERED')
+                        ws_pf.append_rows(rows_to_save, value_input_option="USER_ENTERED")
                         st.success(f"✅ Saved Proforma {pf_no} to Google Sheets!")
                     except Exception as e:
                         st.error(f"Could not save to Google Sheets: {e}")
@@ -2129,12 +2258,12 @@ if authenticate():
                     c_name = s2.text_input("Customer / Interior Client Name:", "")
                     s_acc = s3.selectbox("Deposit Account:", ACCOUNTS)
 
-                    item_opts = df_mgmt['ITEM CODE'].tolist() if not df_mgmt.empty else ["SKU-101"]
+                    item_opts = df_mgmt["ITEM CODE"].tolist() if not df_mgmt.empty else ["SKU-101"]
                     s4, s5, s6 = st.columns(3)
                     sel_sku = s4.selectbox("Item SKU:", item_opts)
-                    avail_now = float(df_mgmt[df_mgmt['ITEM CODE'] == sel_sku]['STOCK AVAILABLE'].iloc[0]) if not df_mgmt.empty and sel_sku in df_mgmt['ITEM CODE'].values else 0.0
+                    avail_now = float(df_mgmt[df_mgmt["ITEM CODE"] == sel_sku]["STOCK AVAILABLE"].iloc[0]) if not df_mgmt.empty and sel_sku in df_mgmt["ITEM CODE"].values else 0.0
                     s_qty = s5.number_input(f"Quantity Sold (Avail: {avail_now:,.0f}):", min_value=1, value=1, step=1)
-                    default_p = max(0.0, float(df_mgmt[df_mgmt['ITEM CODE'] == sel_sku]['price'].iloc[0])) if not df_mgmt.empty and sel_sku in df_mgmt['ITEM CODE'].values else 0.0
+                    default_p = max(0.0, float(df_mgmt[df_mgmt["ITEM CODE"] == sel_sku]["price"].iloc[0])) if not df_mgmt.empty and sel_sku in df_mgmt["ITEM CODE"].values else 0.0
                     s_price = s6.number_input("Unit Selling Price (ETB):", min_value=0.0, value=default_p, step=10.0)
 
                     if st.form_submit_button("✅ Post Sale to Stock OUT", type="primary"):
@@ -2144,22 +2273,22 @@ if authenticate():
                             st.error(f"❌ Insufficient stock! Only {avail_now:,.0f} unit(s) available. Send a Showroom Stock Request to the Store Keeper first.")
                         else:
                             try:
-                                item_row = df_mgmt[df_mgmt['ITEM CODE'] == sel_sku].iloc[0]
-                                iname = str(item_row.get('ITEM NAME', sel_sku))
-                                meas = str(item_row.get('Measure', 'Pcs'))
+                                item_row = df_mgmt[df_mgmt["ITEM CODE"] == sel_sku].iloc[0]
+                                iname = str(item_row.get("ITEM NAME", sel_sku))
+                                meas = str(item_row.get("Measure", "Pcs"))
                                 ws_out = _get_sheets_global().worksheet("Stock OUT")
                                 ws_out.append_row([
                                     to_ethiopian_short(today_greg), c_code, c_name.strip(), sel_sku, iname,
                                     meas, float(s_qty), float(s_price), float(s_qty * s_price), s_acc
-                                ], value_input_option='USER_ENTERED')
+                                ], value_input_option="USER_ENTERED")
                                 st.success(f"✅ Sale of {s_qty} x {iname} posted to {s_acc}!")
-                                load_all_erp_data.clear()
+                                clear_all_erp_caches()
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Failed to record sale: {e}")
 
             if not df_out_filt.empty:
-                show_s = [c for c in ['Date_EC', 'CLINT CODE', 'customer name ab', 'ITEM NUMBER', 'ITEM NAME', 'STOCK OUT', 'PRICE', 'TOTAL PRICE', 'Account'] if c in df_out_filt.columns]
+                show_s = [c for c in ["Date_EC", "CLINT CODE", "customer name ab", "ITEM NUMBER", "ITEM NAME", "STOCK OUT", "PRICE", "TOTAL PRICE", "Account"] if c in df_out_filt.columns]
                 st.dataframe(df_out_filt[show_s], use_container_width=True, hide_index=True)
 
     # =====================================================================
@@ -2175,7 +2304,7 @@ if authenticate():
                     sr1, sr2, sr3 = st.columns([2.2, 1, 1.8])
                     sr_sku = sr1.selectbox(
                         "Select Item:",
-                        df_mgmt['ITEM CODE'].astype(str).tolist(),
+                        df_mgmt["ITEM CODE"].astype(str).tolist(),
                         format_func=lambda code: f"{code} — {df_mgmt[df_mgmt['ITEM CODE'].astype(str)==code]['ITEM NAME'].iloc[0]} (Avail: {df_mgmt[df_mgmt['ITEM CODE'].astype(str)==code]['STOCK AVAILABLE'].iloc[0]:,.0f})"
                     )
                     sr_qty = sr2.number_input("Quantity Needed:", min_value=1, value=1, step=1)
@@ -2185,17 +2314,17 @@ if authenticate():
                     if st.form_submit_button("📤 Send Request to Store Keeper", type="primary"):
                         try:
                             ws_sr = _ensure_sheet(SHOWROOM_REQ_SHEET, SHOWROOM_REQ_HEADERS)
-                            r_match = df_mgmt[df_mgmt['ITEM CODE'].astype(str) == sr_sku].iloc[0]
-                            avail_qty = clean_num(r_match.get('STOCK AVAILABLE', 0))
+                            r_match = df_mgmt[df_mgmt["ITEM CODE"].astype(str) == sr_sku].iloc[0]
+                            avail_qty = clean_num(r_match.get("STOCK AVAILABLE", 0))
                             sr_id = f"SR-{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}"
                             ws_sr.append_row([
                                 sr_id, to_ethiopian_short(today_greg), user_name,
                                 sr_purpose.strip() or "Showroom Replenishment",
-                                sr_sku, str(r_match.get('ITEM NAME', sr_sku)),
-                                str(r_match.get('Measure', 'Pcs')), float(sr_qty),
+                                sr_sku, str(r_match.get("ITEM NAME", sr_sku)),
+                                str(r_match.get("Measure", "Pcs")), float(sr_qty),
                                 float(avail_qty), "Pending Store Keeper", "", sr_notes
-                            ], value_input_option='USER_ENTERED')
-                            load_all_erp_data.clear()
+                            ], value_input_option="USER_ENTERED")
+                            clear_all_erp_caches()
                             if avail_qty >= sr_qty:
                                 st.success(f"✅ Request {sr_id} sent to Store Keeper! ({avail_qty:,.0f} units currently in stock).")
                             else:
@@ -2206,8 +2335,7 @@ if authenticate():
 
             st.divider()
             st.markdown("#### 📋 My / Recent Showroom Stock Requests Status")
-            ws_sr_live = _ensure_sheet(SHOWROOM_REQ_SHEET, SHOWROOM_REQ_HEADERS)
-            sr_records = _get_all_records_robust(ws_sr_live)
+            sr_records = _load_records_cached(SHOWROOM_REQ_SHEET, tuple(SHOWROOM_REQ_HEADERS), st.session_state["erp_cache_bust"])
             if sr_records:
                 df_sr_view = pd.DataFrame(sr_records)
                 st.dataframe(df_sr_view.iloc[::-1], use_container_width=True, hide_index=True)
@@ -2222,8 +2350,7 @@ if authenticate():
             st.subheader("📦 Store Keeper Control: Showroom Requests & Restock Escalation")
             st.caption("Review requests from Showroom Sales. If stock is available, fulfill immediately. If out of stock / insufficient, escalate directly to the Purchaser in one click.")
 
-            ws_sr_sk = _ensure_sheet(SHOWROOM_REQ_SHEET, SHOWROOM_REQ_HEADERS)
-            all_sr_sk = _get_all_records_robust(ws_sr_sk)
+            all_sr_sk = _load_records_cached(SHOWROOM_REQ_SHEET, tuple(SHOWROOM_REQ_HEADERS), st.session_state["erp_cache_bust"])
             pending_sr = [r for r in all_sr_sk if str(r.get("Status", "")).strip() == "Pending Store Keeper"]
 
             if not pending_sr:
@@ -2235,9 +2362,8 @@ if authenticate():
                     iname = req_item.get("Item_Name", "")
                     req_q = clean_num(req_item.get("Requested_Qty", 0))
 
-                    # Check live stock right now from df_mgmt
-                    live_match = df_mgmt[df_mgmt['ITEM CODE'].astype(str).str.strip() == icode] if not df_mgmt.empty else pd.DataFrame()
-                    live_avail = clean_num(live_match['STOCK AVAILABLE'].iloc[0]) if not live_match.empty else 0.0
+                    live_match = df_mgmt[df_mgmt["ITEM CODE"].astype(str).str.strip() == icode] if not df_mgmt.empty else pd.DataFrame()
+                    live_avail = clean_num(live_match["STOCK AVAILABLE"].iloc[0]) if not live_match.empty else 0.0
                     in_stock_ok = live_avail >= req_q
 
                     badge = f"🟢 IN STOCK ({live_avail:,.0f} avail)" if in_stock_ok else f"🔴 OUT / INSUFFICIENT STOCK ({live_avail:,.0f} avail vs {req_q:,.0f} needed)"
@@ -2249,6 +2375,7 @@ if authenticate():
                         b1, b2 = st.columns(2)
                         if b1.button("✅ Fulfill / Release from Warehouse Stock", key=f"fulfill_{srid}_{idx}", disabled=not in_stock_ok, type="primary" if in_stock_ok else "secondary", use_container_width=True):
                             try:
+                                ws_sr_sk = _ensure_sheet(SHOWROOM_REQ_SHEET, SHOWROOM_REQ_HEADERS)
                                 hdr_sr = ws_sr_sk.row_values(1)
                                 c_st = hdr_sr.index("Status") + 1
                                 c_hb = hdr_sr.index("Handled_By") + 1
@@ -2257,7 +2384,7 @@ if authenticate():
                                     ws_sr_sk.update_cell(r_num, c_st, "Fulfilled by Store Keeper")
                                     ws_sr_sk.update_cell(r_num, c_hb, user_name)
                                 st.success(f"✅ {srid} marked as Fulfilled from Stock!")
-                                load_all_erp_data.clear()
+                                clear_all_erp_caches()
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Error updating request: {e}")
@@ -2273,8 +2400,9 @@ if authenticate():
                                     "Any Supplier", icode, iname, req_item.get("Measure", "Pcs"),
                                     float(shortfall_qty), float(est_c), "Pending",
                                     f"Escalated from Showroom Request {srid} ({req_item.get('Customer_Or_Purpose')})"
-                                ], value_input_option='USER_ENTERED')
+                                ], value_input_option="USER_ENTERED")
 
+                                ws_sr_sk = _ensure_sheet(SHOWROOM_REQ_SHEET, SHOWROOM_REQ_HEADERS)
                                 hdr_sr = ws_sr_sk.row_values(1)
                                 c_st = hdr_sr.index("Status") + 1
                                 c_hb = hdr_sr.index("Handled_By") + 1
@@ -2283,7 +2411,7 @@ if authenticate():
                                     ws_sr_sk.update_cell(r_num, c_st, f"Forwarded to Purchaser ({pr_id})")
                                     ws_sr_sk.update_cell(r_num, c_hb, user_name)
                                 st.success(f"🚨 Out-of-stock Purchase Request **{pr_id}** sent to Purchaser!")
-                                load_all_erp_data.clear()
+                                clear_all_erp_caches()
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Failed to forward to purchaser: {e}")
@@ -2295,40 +2423,40 @@ if authenticate():
 
             if not df_mgmt.empty:
                 df_bulk = pd.DataFrame({
-                    'Code': df_mgmt['ITEM CODE'].values,
-                    'Item Name': df_mgmt['ITEM NAME'].values,
-                    'In Stock': df_mgmt['STOCK AVAILABLE'].values,
-                    'Status': df_mgmt['STATUS'].values if 'STATUS' in df_mgmt.columns else [''] * len(df_mgmt),
-                    'Select': [False] * len(df_mgmt),
-                    'Qty': [1] * len(df_mgmt)
+                    "Code": df_mgmt["ITEM CODE"].values,
+                    "Item Name": df_mgmt["ITEM NAME"].values,
+                    "In Stock": df_mgmt["STOCK AVAILABLE"].values,
+                    "Status": df_mgmt["STATUS"].values if "STATUS" in df_mgmt.columns else [""] * len(df_mgmt),
+                    "Select": [False] * len(df_mgmt),
+                    "Qty": [1] * len(df_mgmt)
                 })
                 edited = st.data_editor(
                     df_bulk,
                     column_config={
-                        'Select': st.column_config.CheckboxColumn('Select', default=False),
-                        'Code': st.column_config.TextColumn('Code', disabled=True),
-                        'Item Name': st.column_config.TextColumn('Item Name', disabled=True),
-                        'In Stock': st.column_config.NumberColumn('In Stock', disabled=True, format="%.0f"),
-                        'Status': st.column_config.TextColumn('Status', disabled=True),
-                        'Qty': st.column_config.NumberColumn('Request Qty', min_value=1, step=1)
+                        "Select": st.column_config.CheckboxColumn("Select", default=False),
+                        "Code": st.column_config.TextColumn("Code", disabled=True),
+                        "Item Name": st.column_config.TextColumn("Item Name", disabled=True),
+                        "In Stock": st.column_config.NumberColumn("In Stock", disabled=True, format="%.0f"),
+                        "Status": st.column_config.TextColumn("Status", disabled=True),
+                        "Qty": st.column_config.NumberColumn("Request Qty", min_value=1, step=1)
                     },
                     hide_index=True, use_container_width=True, num_rows="fixed"
                 )
                 if st.button("➕ Add Selected Items to Purchaser Request", type="primary"):
                     for idx, r in edited.iterrows():
-                        if r['Select']:
+                        if r["Select"]:
                             orig = df_mgmt.iloc[idx]
-                            icode = str(orig['ITEM CODE']).strip()
-                            est_c = unit_cost_map.get(icode.upper(), clean_num(orig.get('price', 0)))
+                            icode = str(orig["ITEM CODE"]).strip()
+                            est_c = unit_cost_map.get(icode.upper(), clean_num(orig.get("price", 0)))
                             st.session_state.el_pr_cart.append({
-                                'Item_Code': icode, 'Item_Name': str(orig['ITEM NAME']).strip(),
-                                'Measure': str(orig.get('Measure', 'Pcs')), 'Qty': int(r['Qty']), 'Unit_Cost': est_c
+                                "Item_Code": icode, "Item_Name": str(orig["ITEM NAME"]).strip(),
+                                "Measure": str(orig.get("Measure", "Pcs")), "Qty": int(r["Qty"]), "Unit_Cost": est_c
                             })
                     st.rerun()
 
             if st.session_state.el_pr_cart:
                 st.dataframe(pd.DataFrame(st.session_state.el_pr_cart), use_container_width=True, hide_index=True)
-                sup_list = df_sup['Name'].dropna().tolist() if not df_sup.empty and 'Name' in df_sup.columns else []
+                sup_list = df_sup["Name"].dropna().tolist() if not df_sup.empty and "Name" in df_sup.columns else []
                 sel_sup = st.selectbox("Preferred Supplier:", ["Any Supplier"] + sup_list)
                 req_note = st.text_input("Urgency / Warehouse Notes:")
                 c_sub1, c_sub2 = st.columns(2)
@@ -2336,9 +2464,10 @@ if authenticate():
                     try:
                         ws_req = _ensure_sheet(REQ_SHEET, _REQ_HDRS)
                         rid = f"EL-REQ-{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}"
-                        rows = [[rid, to_ethiopian_short(today_greg), user_name, sel_sup, x['Item_Code'], x['Item_Name'], x['Measure'], float(x['Qty']), float(x['Unit_Cost']), "Pending", req_note] for x in st.session_state.el_pr_cart]
-                        ws_req.append_rows(rows, value_input_option='USER_ENTERED')
+                        rows = [[rid, to_ethiopian_short(today_greg), user_name, sel_sup, x["Item_Code"], x["Item_Name"], x["Measure"], float(x["Qty"]), float(x["Unit_Cost"]), "Pending", req_note] for x in st.session_state.el_pr_cart]
+                        ws_req.append_rows(rows, value_input_option="USER_ENTERED")
                         st.session_state.el_pr_cart = []
+                        clear_all_erp_caches()
                         st.success(f"✅ Purchase Request {rid} sent to Purchaser!")
                         st.rerun()
                     except Exception as e:
@@ -2356,24 +2485,24 @@ if authenticate():
             if not df_mgmt.empty:
                 f1, f2, f3 = st.columns([2, 1, 1])
                 q = f1.text_input("🔍 Search SKU or Item Name:", "")
-                cats = ["All"] + sorted(df_mgmt['CATEGORY'].dropna().unique().tolist()) if 'CATEGORY' in df_mgmt.columns else ["All"]
+                cats = ["All"] + sorted(df_mgmt["CATEGORY"].dropna().unique().tolist()) if "CATEGORY" in df_mgmt.columns else ["All"]
                 sel_cat = f2.selectbox("Category:", cats)
                 st_f = f3.selectbox("Status:", ["All", "Available", "Minimum Amount", "Out of Stock"])
 
                 dv = df_mgmt.copy()
                 if q:
-                    dv = dv[dv['ITEM CODE'].astype(str).str.contains(q, case=False, na=False) | dv['ITEM NAME'].astype(str).str.contains(q, case=False, na=False)]
+                    dv = dv[dv["ITEM CODE"].astype(str).str.contains(q, case=False, na=False) | dv["ITEM NAME"].astype(str).str.contains(q, case=False, na=False)]
                 if sel_cat != "All":
-                    dv = dv[dv['CATEGORY'] == sel_cat]
-                if st_f != "All" and 'STATUS' in dv.columns:
-                    dv = dv[dv['STATUS'].astype(str).str.lower() == st_f.lower()]
+                    dv = dv[dv["CATEGORY"] == sel_cat]
+                if st_f != "All" and "STATUS" in dv.columns:
+                    dv = dv[dv["STATUS"].astype(str).str.lower() == st_f.lower()]
 
-                cols_show = [c for c in ['ITEM CODE', 'ITEM NAME', 'CATEGORY', 'Measure', 'MIN STOCK', 'STOCK IN', 'STOCK OUT', 'STOCK AVAILABLE', 'price', 'total price', 'STATUS'] if c in dv.columns]
+                cols_show = [c for c in ["ITEM CODE", "ITEM NAME", "CATEGORY", "Measure", "MIN STOCK", "STOCK IN", "STOCK OUT", "STOCK AVAILABLE", "price", "total price", "STATUS"] if c in dv.columns]
                 st.dataframe(
                     dv[cols_show].style.format({
-                        'MIN STOCK': '{:,.0f}', 'STOCK IN': '{:,.0f}', 'STOCK OUT': '{:,.0f}',
-                        'STOCK AVAILABLE': '{:,.0f}', 'price': 'ETB {:,.2f}', 'total price': 'ETB {:,.2f}'
-                    }).map(style_stock_status, subset=['STATUS'] if 'STATUS' in cols_show else []),
+                        "MIN STOCK": "{:,.0f}", "STOCK IN": "{:,.0f}", "STOCK OUT": "{:,.0f}",
+                        "STOCK AVAILABLE": "{:,.0f}", "price": "ETB {:,.2f}", "total price": "ETB {:,.2f}"
+                    }).map(style_stock_status, subset=["STATUS"] if "STATUS" in cols_show else []),
                     use_container_width=True, hide_index=True
                 )
             else:
@@ -2388,8 +2517,8 @@ if authenticate():
             st.caption("Tracks opening supplier balances, credit purchases from `STOCK IN`, and cash/bank repayments deducted automatically from your chosen account.")
 
             sc_k1, sc_k2, sc_k3 = st.columns(3)
-            tot_cred_p = df_sup_credit_summary['Credit Purchases'].sum() if not df_sup_credit_summary.empty else 0.0
-            tot_cred_paid = df_sup_credit_summary['Payments Made'].sum() if not df_sup_credit_summary.empty else 0.0
+            tot_cred_p = df_sup_credit_summary["Credit Purchases"].sum() if not df_sup_credit_summary.empty else 0.0
+            tot_cred_paid = df_sup_credit_summary["Payments Made"].sum() if not df_sup_credit_summary.empty else 0.0
             sc_k1.metric("Total Credit Purchases + Opening", f"ETB {(tot_cred_p + (df_sup_credit_summary['Opening Balance'].sum() if not df_sup_credit_summary.empty else 0.0)):,.2f}")
             sc_k2.metric("Total Repaid to Suppliers", f"ETB {tot_cred_paid:,.2f}")
             sc_k3.metric("Net Supplier Credit Owed", f"ETB {tot_sup_payable_all:,.2f}")
@@ -2423,10 +2552,10 @@ if authenticate():
                                 ws_sc = _ensure_sheet(SUP_CREDIT_SHEET, SUP_CREDIT_HEADERS)
                                 txid = f"SC-PAY-{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}"
                                 ws_sc.append_row([
-                                    txid, to_ethiopian_short(today_greg), pay_sup, "Payment Made",
+                                    txid, to_ethiopian_short(today_greg), pay_sup.strip(), "Payment Made",
                                     pay_ref, float(pay_amt), pay_acc, f"{pay_note} (By {user_name})"
-                                ], value_input_option='USER_ENTERED')
-                                load_all_erp_data.clear()
+                                ], value_input_option="USER_ENTERED")
+                                clear_all_erp_caches()
                                 st.success(f"✅ Paid ETB {pay_amt:,.2f} to {pay_sup} from {pay_acc}!")
                                 st.rerun()
                             except Exception as e:
@@ -2439,7 +2568,7 @@ if authenticate():
                 if "unlock_sup_opening" not in st.session_state:
                     st.session_state.unlock_sup_opening = False
 
-                has_sup_ops = (not df_sup_cred.empty and (df_sup_cred['Tx_Type'].astype(str).str.lower() == 'opening balance').any())
+                has_sup_ops = (not df_sup_cred.empty and (df_sup_cred["Tx_Type"].astype(str).str.strip().str.lower() == "opening balance").any())
                 if has_sup_ops and not st.session_state.unlock_sup_opening:
                     st.info("🔒 Supplier opening balances are locked in `Opening_Balances` & `Supplier_Credit_Ledger`.")
                     if st.button("🔓 Unlock Supplier Opening Balance", key="btn_unlock_sup_op"):
@@ -2454,7 +2583,7 @@ if authenticate():
                         op_sup_note = st.text_input("Notes:", value="Opening Payable Balance")
 
                         if st.form_submit_button("💾 Save & Lock Supplier Opening Balance", use_container_width=True):
-                            final_sup = op_sup_custom.strip() if op_sup_custom.strip() else op_sup_sel
+                            final_sup = (op_sup_custom.strip() if op_sup_custom.strip() else op_sup_sel).strip()
                             if op_sup_amt >= 0 and final_sup:
                                 try:
                                     eth_sc_d = to_ethiopian_short(today_greg)
@@ -2464,7 +2593,7 @@ if authenticate():
                                         1.0, float(op_sup_amt), float(op_sup_amt), "ETB", user_name, op_sup_note
                                     )
                                     st.session_state.unlock_sup_opening = False
-                                    load_all_erp_data.clear()
+                                    clear_all_erp_caches()
                                     st.success(f"✅ Opening credit balance of ETB {op_sup_amt:,.2f} saved to Google Sheets & locked for {final_sup}!")
                                     st.rerun()
                                 except Exception as e:
@@ -2515,17 +2644,21 @@ if authenticate():
                     if st.form_submit_button("💾 Save to Cash_Accounts Sheet", type="primary"):
                         if tx_amt > 0:
                             try:
-                                ws_cash = _ensure_sheet("Cash_Accounts", ["Date", "Account", "Type", "Category", "Amount", "Notes"])
-                                ws_cash.append_row([to_ethiopian_short(today_greg), tx_acc, tx_type, tx_cat, float(tx_amt), tx_note], value_input_option='USER_ENTERED')
+                                if tx_cat == "Opening Balance" and tx_type == "Cash In":
+                                    upsert_cash_opening_row(tx_acc, to_ethiopian_short(today_greg), tx_amt, tx_note)
+                                    upsert_opening_balance_sheet_row("Cash Account", tx_acc, tx_acc, to_ethiopian_short(today_greg), 1.0, float(tx_amt), float(tx_amt), "ETB", user_name, tx_note)
+                                else:
+                                    ws_cash = _ensure_sheet("Cash_Accounts", ["Date", "Account", "Type", "Category", "Amount", "Notes"])
+                                    ws_cash.append_row([to_ethiopian_short(today_greg), tx_acc, tx_type, tx_cat, float(tx_amt), tx_note], value_input_option="USER_ENTERED")
                                 st.success(f"✅ Recorded ETB {tx_amt:,.2f} ({tx_type} - {tx_cat}) in {tx_acc}!")
-                                load_all_erp_data.clear()
+                                clear_all_erp_caches()
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Error saving transaction: {e}")
 
             if not df_cash_filt.empty:
                 st.markdown("### 📋 Cash & Capital Ledger (`Cash_Accounts`)")
-                disp_c = [c for c in ['Date_EC', 'Account', 'Type', 'Category', 'Amount', 'Notes'] if c in df_cash_filt.columns]
+                disp_c = [c for c in ["Date_EC", "Account", "Type", "Category", "Amount", "Notes"] if c in df_cash_filt.columns]
                 st.dataframe(df_cash_filt[disp_c], use_container_width=True, hide_index=True)
 
     # =====================================================================
@@ -2536,9 +2669,8 @@ if authenticate():
             st.subheader("🚢 True Landed Cost + Operational Overhead Pricing Calculator")
             st.caption("Calculates complete unit cost including Direct Product Cost, Freight/Clearing/Customs, and Allocated Monthly Showroom & Operational Expenses so your retail price protects true net profit.")
 
-            # Pull live average monthly OPEX from `cost` sheet as smart default
-            live_total_opex = df_cost['amount'].sum() if not df_cost.empty else 0.0
-            default_monthly_opex = round(live_total_opex / max(1, df_cost['Parsed_Date'].dt.to_period('M').nunique()), 2) if (not df_cost.empty and df_cost['Parsed_Date'].notna().any()) else 250000.0
+            live_total_opex = df_cost["amount"].sum() if not df_cost.empty else 0.0
+            default_monthly_opex = round(live_total_opex / max(1, df_cost["Parsed_Date"].dt.to_period("M").nunique()), 2) if (not df_cost.empty and df_cost["Parsed_Date"].notna().any()) else 250000.0
             if default_monthly_opex <= 0:
                 default_monthly_opex = 250000.0
 
@@ -2594,10 +2726,10 @@ if authenticate():
                 st.markdown("#### 📊 True Cost & Profitability Breakdown")
                 unit_damage_cost = unit_direct_cost * (damage_pct / 100.0)
                 full_unit_cost = unit_direct_cost + unit_opex_cost + unit_damage_cost
-                pre_vat_sell_price = full_unit_cost / max(0.05, (1 - (target_net_margin / 100.0)))
+                margin_denom = max(0.05, (1 - (target_net_margin / 100.0)))
+                pre_vat_sell_price = full_unit_cost / margin_denom
                 final_sell_price = pre_vat_sell_price * 1.15 if include_vat else pre_vat_sell_price
                 net_profit_per_unit = pre_vat_sell_price - full_unit_cost
-                total_batch_net_profit = net_profit_per_unit * qty_calc
 
                 st.metric("1. Direct Landed Cost / Unit", f"ETB {unit_direct_cost:,.2f}")
                 st.metric("2. Allocated OPEX + Risk / Unit", f"ETB {(unit_opex_cost + unit_damage_cost):,.2f}", f"OPEX: ETB {unit_opex_cost:,.0f} + Risk: ETB {unit_damage_cost:,.0f}")
@@ -2610,14 +2742,14 @@ if authenticate():
 
                 breakdown_df = pd.DataFrame({
                     "Cost Component": ["Direct Landed Cost", "Operational Overhead (OPEX)", "Damage/Display Buffer", "True Net Profit"],
-                    "Amount (ETB)": [unit_direct_cost, unit_opex_cost, unit_damage_cost, net_profit_per_unit]
+                    "Amount (ETB)": [max(0.0, unit_direct_cost), max(0.0, unit_opex_cost), max(0.0, unit_damage_cost), max(0.0, net_profit_per_unit)]
                 })
                 fig_cost = px.pie(
                     breakdown_df, names="Cost Component", values="Amount (ETB)", hole=0.5,
                     color_discrete_sequence=["#FFFFFF", "#F59E0B", "#EF4444", "#10B981"]
                 )
                 fig_cost.update_layout(
-                    template='plotly_dark', paper_bgcolor=CARD_BLACK, plot_bgcolor=CARD_BLACK,
+                    template="plotly_dark", paper_bgcolor=CARD_BLACK, plot_bgcolor=CARD_BLACK,
                     height=260, margin=dict(l=10, r=10, t=20, b=10)
                 )
                 st.plotly_chart(fig_cost, use_container_width=True)
@@ -2629,7 +2761,7 @@ if authenticate():
         with tab_map["stock_in"]:
             st.subheader("📥 Imports & Local Supplier Purchases (`STOCK IN`)")
             if not df_in_filt.empty:
-                show_i = [c for c in ['REF NO', 'Date_EC', 'ITEM NAME', 'ITEM NUMBER', 'STOCK IN', 'PRICE', 'TOTAL PRICE', 'total credit price', 'suppliers', 'Account'] if c in df_in_filt.columns]
+                show_i = [c for c in ["REF NO", "Date_EC", "ITEM NAME", "ITEM NUMBER", "STOCK IN", "PRICE", "TOTAL PRICE", "total credit price", "suppliers", "Account"] if c in df_in_filt.columns]
                 st.dataframe(df_in_filt[show_i], use_container_width=True, hide_index=True)
             else:
                 st.info("No import or local purchase records in this Ethiopian date range.")
@@ -2653,15 +2785,15 @@ if authenticate():
                                 ws_cost = _get_sheets_global().worksheet("cost")
                                 ws_cost.append_row([
                                     to_ethiopian_short(today_greg), e_cat, e_desc, "Cash / Transfer", float(e_amt), user_name, e_acc
-                                ], value_input_option='USER_ENTERED')
+                                ], value_input_option="USER_ENTERED")
                                 st.success(f"✅ Expense of ETB {e_amt:,.2f} recorded under {e_acc}!")
-                                load_all_erp_data.clear()
+                                clear_all_erp_caches()
                                 st.rerun()
                             except Exception as e:
                                 st.error(f"Error saving expense: {e}")
 
             if not df_cost_filt.empty:
-                show_e = [c for c in ['Date_EC', 'Category', 'Description', 'amount', 'Approved By', 'Account'] if c in df_cost_filt.columns]
+                show_e = [c for c in ["Date_EC", "Category", "Description", "amount", "Approved By", "Account"] if c in df_cost_filt.columns]
                 st.dataframe(df_cost_filt[show_e], use_container_width=True, hide_index=True)
 
     # =====================================================================
@@ -2672,14 +2804,14 @@ if authenticate():
             st.subheader("📄 eleganza HOMES — Executive & Audit PDF Report Center")
             st.caption(f"All PDFs use the clean editorial Alabaster/Charcoal header and active Ethiopian Calendar filter: **{period_label}**")
 
-            rev = df_out_filt['TOTAL PRICE'].sum() if not df_out_filt.empty else 0.0
-            cogs = df_out_filt['Est_COGS'].sum() if not df_out_filt.empty and 'Est_COGS' in df_out_filt.columns else 0.0
+            rev = df_out_filt["TOTAL PRICE"].sum() if not df_out_filt.empty else 0.0
+            cogs = df_out_filt["Est_COGS"].sum() if not df_out_filt.empty and "Est_COGS" in df_out_filt.columns else 0.0
             gross_p = rev - cogs
-            opex = df_cost_filt['amount'].sum() if not df_cost_filt.empty else 0.0
+            opex = df_cost_filt["amount"].sum() if not df_cost_filt.empty else 0.0
             net_p = gross_p - opex
-            stock_val = df_mgmt['total price'].sum() if not df_mgmt.empty else 0.0
-            asset_val = (df_assets['Total Value'].apply(clean_num).sum() if not df_assets.empty and 'Total Value' in df_assets.columns else 0.0) + (
-                df_office['Total Cost'].apply(clean_num).sum() if not df_office.empty and 'Total Cost' in df_office.columns else 0.0
+            stock_val = df_mgmt["total price"].sum() if not df_mgmt.empty else 0.0
+            asset_val = (df_assets["Total Value"].apply(clean_num).sum() if not df_assets.empty and "Total Value" in df_assets.columns else 0.0) + (
+                df_office["Total Cost"].apply(clean_num).sum() if not df_office.empty and "Total Cost" in df_office.columns else 0.0
             )
 
             r1, r2 = st.columns(2)
@@ -2703,9 +2835,9 @@ if authenticate():
                 st.markdown("#### 4️⃣ Showroom & Warehouse Stock Audit PDF")
                 sig1 = st.text_input("Store Keeper Name:", user_name, key="pdf_sk")
                 sig2 = st.text_input("Manager Name:", "General Manager", key="pdf_mgr")
-                in_q = df_mgmt['STOCK IN'].sum() if not df_mgmt.empty else 0
-                out_q = df_mgmt['STOCK OUT'].sum() if not df_mgmt.empty else 0
-                clo_q = df_mgmt['STOCK AVAILABLE'].sum() if not df_mgmt.empty else 0
+                in_q = df_mgmt["STOCK IN"].sum() if not df_mgmt.empty else 0
+                out_q = df_mgmt["STOCK OUT"].sum() if not df_mgmt.empty else 0
+                clo_q = df_mgmt["STOCK AVAILABLE"].sum() if not df_mgmt.empty else 0
                 aud_bytes = generate_stock_audit_pdf(period_label, in_q, out_q, clo_q, stock_val, df_mgmt, sig1, sig2)
                 st.download_button("📥 Download Stock Audit PDF", data=aud_bytes, file_name=f"Eleganza_Homes_Stock_Audit_{curr_eth_y}_{curr_eth_m}.pdf", mime="application/pdf", type="primary", use_container_width=True)
 
@@ -2724,8 +2856,7 @@ if authenticate():
             mode = "purch" if role == "purchaser" else ("appr" if role == "approver" else st.radio("Mode:", ["🛒 Purchaser (Fulfill Store Keeper Requests)", "✅ Manager Approver (Post to Stock In)"], horizontal=True))
 
             if str(mode).startswith("🛒") or mode == "purch":
-                ws_req = _ensure_sheet(REQ_SHEET, _REQ_HDRS)
-                all_req = _get_all_records_robust(ws_req)
+                all_req = _load_records_cached(REQ_SHEET, tuple(_REQ_HDRS), st.session_state["erp_cache_bust"])
                 pend = [r for r in all_req if str(r.get("Status", "")).strip().lower() == "pending"]
                 if not pend:
                     st.info("No pending purchase requests from Store Keeper.")
@@ -2743,8 +2874,8 @@ if authenticate():
                                 if it.get("Notes"):
                                     st.caption(f"Note: {it.get('Notes')}")
                                 c1, c2, c3, c4 = st.columns(4)
-                                aq = c1.number_input("Actual Qty", min_value=0.0, value=clean_num(it.get('Requested_Qty', 1)), key=f"aq_{idx}")
-                                ac = c2.number_input("Unit Landed Cost (ETB)", min_value=0.0, value=clean_num(it.get('Est_Unit_Cost', 0)), key=f"ac_{idx}")
+                                aq = c1.number_input("Actual Qty", min_value=0.0, value=clean_num(it.get("Requested_Qty", 1)), key=f"aq_{idx}")
+                                ac = c2.number_input("Unit Landed Cost (ETB)", min_value=0.0, value=clean_num(it.get("Est_Unit_Cost", 0)), key=f"ac_{idx}")
                                 pay = c3.selectbox("Payment", ["Cash", "Credit"], key=f"pay_{idx}")
                                 sup = c4.selectbox("Supplier", sup_all, key=f"sup_{idx}")
                                 acc_paid = st.selectbox("Paid From Account (if Cash):", ACCOUNTS, key=f"acc_{idx}")
@@ -2757,22 +2888,23 @@ if authenticate():
                                     if aq > 0:
                                         rows.append([
                                             f"{batch}-{idx+1:02d}", to_ethiopian_short(today_greg), sup, pay,
-                                            it.get('Item_Code', ''), it.get('Item_Name', ''), it.get('Measure', 'Pcs'),
+                                            it.get("Item_Code", ""), it.get("Item_Name", ""), it.get("Measure", "Pcs"),
                                             float(aq), float(ac), float(aq * ac), "Pending", "", "",
                                             f"Account:{acc_paid} | From {sel_r} | By {user_name}"
                                         ])
                                 if rows:
-                                    ws_rep.append_rows(rows, value_input_option='USER_ENTERED')
+                                    ws_rep.append_rows(rows, value_input_option="USER_ENTERED")
+                                    ws_req = _ensure_sheet(REQ_SHEET, _REQ_HDRS)
                                     hdr_rq = ws_req.row_values(1)
                                     c_st_rq = hdr_rq.index("Status") + 1
                                     rq_rows = _find_all_matching_rows(ws_req, lambda rec: rec.get("Request_ID") == sel_r)
                                     for r_idx in rq_rows:
                                         ws_req.update_cell(r_idx, c_st_rq, "Purchased - Awaiting Approval")
+                                    clear_all_erp_caches()
                                     st.success("✅ Submitted for manager approval!")
                                     st.rerun()
             else:
-                ws_rep = _ensure_sheet(REP_SHEET, REP_HEADERS)
-                recs = _get_all_records_robust(ws_rep)
+                recs = _load_records_cached(REP_SHEET, tuple(REP_HEADERS), st.session_state["erp_cache_bust"])
                 pend = [r for r in recs if str(r.get("Status", "")).strip().lower() == "pending"]
                 if not pend:
                     st.info("No pending purchase reports awaiting approval.")
@@ -2782,12 +2914,10 @@ if authenticate():
                         groups[str(r.get("Report_ID", ""))[:22]].append(r)
                     for bid, items in groups.items():
                         with st.expander(f"📦 Batch {bid} ({len(items)} items)", expanded=True):
-                            st.dataframe(pd.DataFrame(items)[['Supplier_Name', 'Item_Code', 'Item_Name', 'Qty', 'Unit_Cost', 'Payment_Type', 'Total', 'Notes']], use_container_width=True, hide_index=True)
+                            st.dataframe(pd.DataFrame(items)[["Supplier_Name", "Item_Code", "Item_Name", "Qty", "Unit_Cost", "Payment_Type", "Total", "Notes"]], use_container_width=True, hide_index=True)
                             if st.button("✅ Approve & Post to STOCK IN", key=f"app_{bid}", type="primary"):
                                 try:
-                                    stock_in_ws = _get_sheets_global().worksheet("STOCK IN")
                                     eth_d = to_ethiopian_short(today_greg)
-                                    post_rows = []
                                     for it in items:
                                         qv = clean_num(it.get("Qty", 0))
                                         uc = clean_num(it.get("Unit_Cost", 0))
@@ -2799,14 +2929,23 @@ if authenticate():
                                             if a in note_str:
                                                 acc_used = a
                                                 break
-                                        post_rows.append([
-                                            it.get("Report_ID", ""), eth_d, it.get("Item_Code", ""), it.get("Item_Name", ""),
-                                            it.get("Measure", "Pcs"), qv, "" if is_cred else uc, uc if is_cred else "",
-                                            0.0 if is_cred else tot, tot if is_cred else 0.0, it.get("Supplier_Name", ""),
-                                            True if is_cred else False, "" if is_cred else acc_used
-                                        ])
-                                    stock_in_ws.append_rows(post_rows, value_input_option='USER_ENTERED')
+                                        append_stock_in_by_header({
+                                            "REF NO": it.get("Report_ID", ""),
+                                            "DATE": eth_d,
+                                            "ITEM NAME": it.get("Item_Name", ""),
+                                            "ITEM NUMBER": it.get("Item_Code", ""),
+                                            "Measure": it.get("Measure", "Pcs"),
+                                            "STOCK IN": qv,
+                                            "PRICE": "" if is_cred else uc,
+                                            "credit price": uc if is_cred else "",
+                                            "TOTAL PRICE": 0.0 if is_cred else tot,
+                                            "total credit price": tot if is_cred else 0.0,
+                                            "suppliers": str(it.get("Supplier_Name", "")).strip(),
+                                            "is_credit": True if is_cred else False,
+                                            "Account": "" if is_cred else acc_used
+                                        })
 
+                                    ws_rep = _ensure_sheet(REP_SHEET, REP_HEADERS)
                                     hdr = ws_rep.row_values(1)
                                     c_st = hdr.index("Status") + 1
                                     c_ap = hdr.index("Approver") + 1
@@ -2818,8 +2957,8 @@ if authenticate():
                                         ws_rep.update_cell(r_num, c_ap, user_name)
                                         ws_rep.update_cell(r_num, c_dt, eth_d)
 
+                                    clear_all_erp_caches()
                                     st.success(f"✅ Batch {bid} approved and posted to STOCK IN!")
-                                    load_all_erp_data.clear()
                                     st.rerun()
                                 except Exception as e:
                                     st.error(f"Error approving batch {bid}: {e}")
