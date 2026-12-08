@@ -28,17 +28,17 @@ st.set_page_config(
 # OR upload it directly inside the app under "⚙️ Opening Balances & Setup".
 LOGO_PATHS = ["logo.png", "logo.jpg", "logo.jpeg", "eleganza_logo.png"]
 
-# --- OFFICIAL ELEGANZA BRAND & BLACK/WHITE THEME PALETTE ---
-BLACK_BG = "#000000"
-CARD_BLACK = "#0A0A0A"
-ELEVATED_BLACK = "#121212"
-BORDER_DARK = "#222222"
+# --- OFFICIAL ELEGANZA BRAND & LUXURY EDITORIAL PALETTE ---
+BLACK_BG = "#090A0C"
+CARD_BLACK = "#111317"
+ELEVATED_BLACK = "#181B21"
+BORDER_DARK = "#262A33"
 
-CHARCOAL_HEX = "#0A0A0A"
-SAGE_HEX = "#10B981"       # Crisp Emerald Accent for Charts & Values
-CASHMERE_HEX = "#FFFFFF"   # Crisp White Accent
-STONE_HEX = "#A3A3A3"      # Clean Light Neutral for Subtitles
-IVORY_HEX = "#FFFFFF"      # Pure White for High Contrast Text
+CHARCOAL_HEX = "#111317"
+SAGE_HEX = "#10B981"       # Crisp Emerald Accent for Charts & Profit Values
+CASHMERE_HEX = "#D4AF37"   # Signature Eleganza Champagne Gold Accent
+STONE_HEX = "#9CA3AF"      # Refined Muted Neutral for Subtitles
+IVORY_HEX = "#F8FAFC"      # Warm Editorial Alabaster White
 AMBER_HEX = "#F59E0B"
 RED_HEX = "#EF4444"
 
@@ -56,6 +56,11 @@ _REQ_HDRS = [
 ]
 REP_SHEET = "Purchase_Reports"
 REQ_SHEET = "Purchase_Requests"
+OPENING_BAL_SHEET = "Opening_Balances"
+OPENING_BAL_HEADERS = [
+    "Entry_Type", "Reference_Key", "Display_Name", "Date_EC",
+    "Qty", "Unit_Value", "Total_Amount", "Currency", "Updated_By", "Notes"
+]
 SUP_CREDIT_SHEET = "Supplier_Credit_Ledger"
 SUP_CREDIT_HEADERS = [
     "Tx_ID", "Date_EC", "Supplier_Name", "Tx_Type", "Ref_No",
@@ -218,143 +223,171 @@ def image_source_to_bytes(img_src):
     return None
 
 
-# --- ELEGANZA HOMES PURE BLACK & WHITE LUXURY UI THEME ---
+# --- ELEGANZA HOMES LUXURY EDITORIAL UI THEME ---
 st.markdown(f"""
     <style>
-    @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap');
+    @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
 
     html, body, [class*="css"] {{
-        font-family: 'Figtree', 'Segoe UI', sans-serif;
-        font-size: 13px !important;
+        font-family: 'Plus Jakarta Sans', 'Segoe UI', sans-serif;
+        font-size: 13.5px !important;
     }}
     .stApp {{
-        background-color: {BLACK_BG} !important;
-        background: {BLACK_BG} !important;
+        background: radial-gradient(circle at top right, #14171F 0%, {BLACK_BG} 55%) !important;
         color: {IVORY_HEX} !important;
     }}
     header[data-testid="stHeader"] {{
-        background-color: {BLACK_BG} !important;
+        background-color: transparent !important;
     }}
     .brand-header {{
         display: flex;
         align-items: center;
         justify-content: space-between;
-        background: linear-gradient(90deg, {CARD_BLACK} 0%, {ELEVATED_BLACK} 100%);
-        padding: 12px 22px;
-        border-radius: 12px;
-        border: 1px solid {BORDER_DARK};
+        background: linear-gradient(135deg, rgba(24,27,33,0.96) 0%, rgba(15,17,22,0.98) 100%);
+        padding: 16px 26px;
+        border-radius: 16px;
+        border: 1px solid rgba(212, 175, 55, 0.25);
         border-left: 4px solid {CASHMERE_HEX};
-        margin-bottom: 16px;
-        box-shadow: 0 6px 24px rgba(0,0,0,0.85);
+        margin-bottom: 20px;
+        box-shadow: 0 12px 32px rgba(0,0,0,0.65), inset 0 1px 0 rgba(255,255,255,0.06);
+        backdrop-filter: blur(10px);
     }}
     .brand-left {{
         display: flex;
         align-items: center;
-        gap: 14px;
+        gap: 16px;
     }}
     .brand-title {{
-        font-size: 18px !important;
+        font-family: 'Cormorant Garamond', Georgia, serif !important;
+        font-size: 25px !important;
         font-weight: 700 !important;
         color: {IVORY_HEX} !important;
-        letter-spacing: 2.5px;
+        letter-spacing: 3.2px;
         margin: 0 !important;
-        line-height: 1.1;
+        line-height: 1.05;
     }}
     .brand-sub {{
-        font-size: 10px !important;
+        font-size: 10.5px !important;
         color: {STONE_HEX};
-        letter-spacing: 1.4px;
+        letter-spacing: 1.8px;
         text-transform: uppercase;
-        margin-top: 3px;
+        margin-top: 4px;
         font-weight: 600;
     }}
     .brand-date-pill {{
-        background: {ELEVATED_BLACK};
-        border: 1px solid rgba(255, 255, 255, 0.35);
+        background: rgba(212, 175, 55, 0.08);
+        border: 1px solid rgba(212, 175, 55, 0.35);
         color: {IVORY_HEX};
-        padding: 5px 12px;
-        border-radius: 20px;
-        font-size: 11px !important;
+        padding: 7px 15px;
+        border-radius: 24px;
+        font-size: 11.5px !important;
         font-weight: 600;
         text-align: right;
     }}
     div[data-testid="stMetric"] {{
-        background: {CARD_BLACK} !important;
-        padding: 12px 14px;
-        border-radius: 12px;
+        background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%) !important;
+        padding: 15px 18px;
+        border-radius: 14px;
         border: 1px solid {BORDER_DARK};
-        border-left: 3px solid {CASHMERE_HEX};
-        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.7);
+        border-top: 2px solid rgba(212, 175, 55, 0.55);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+        transition: transform 0.2s ease, border-color 0.2s ease;
+    }}
+    div[data-testid="stMetric"]:hover {{
+        transform: translateY(-2px);
+        border-color: rgba(212, 175, 55, 0.65);
     }}
     div[data-testid="stMetric"] label {{
         color: {STONE_HEX} !important;
         font-size: 10.5px !important;
-        font-weight: 600 !important;
+        font-weight: 700 !important;
         text-transform: uppercase;
-        letter-spacing: 0.6px;
+        letter-spacing: 0.9px;
     }}
     div[data-testid="stMetricValue"] {{
         color: {IVORY_HEX} !important;
-        font-size: 17px !important;
+        font-size: 19px !important;
         font-weight: 700 !important;
     }}
     div[data-baseweb="tab-list"] {{
         gap: 6px !important;
         background: {CARD_BLACK} !important;
-        padding: 6px;
-        border-radius: 10px;
+        padding: 7px;
+        border-radius: 12px;
         border: 1px solid {BORDER_DARK};
         flex-wrap: wrap;
+        box-shadow: 0 4px 16px rgba(0,0,0,0.4);
     }}
     .stTabs [data-baseweb="tab"] {{
-        border-radius: 8px !important;
-        padding: 6px 10px !important;
+        border-radius: 9px !important;
+        padding: 7px 13px !important;
         color: {STONE_HEX} !important;
         background-color: transparent !important;
         font-weight: 500;
-        font-size: 12px !important;
+        font-size: 12.5px !important;
+        transition: all 0.15s ease;
+    }}
+    .stTabs [data-baseweb="tab"]:hover {{
+        color: {IVORY_HEX} !important;
+        background-color: rgba(255,255,255,0.04) !important;
     }}
     .stTabs [aria-selected="true"] {{
-        background: {ELEVATED_BLACK} !important;
+        background: linear-gradient(135deg, rgba(212, 175, 55, 0.18) 0%, rgba(212, 175, 55, 0.06) 100%) !important;
         color: {CASHMERE_HEX} !important;
         font-weight: 700 !important;
-        border: 1px solid {CASHMERE_HEX} !important;
+        border: 1px solid rgba(212, 175, 55, 0.6) !important;
     }}
     section[data-testid="stSidebar"] {{
-        background-color: {CARD_BLACK} !important;
+        background: linear-gradient(180deg, #0D0F13 0%, #090A0C 100%) !important;
         border-right: 1px solid {BORDER_DARK};
     }}
     .user-badge {{
-        background: {ELEVATED_BLACK};
+        background: linear-gradient(135deg, rgba(212, 175, 55, 0.14), rgba(24, 27, 33, 0.9));
         color: {IVORY_HEX};
-        padding: 10px;
-        border-radius: 10px;
+        padding: 12px;
+        border-radius: 12px;
         text-align: center;
-        font-weight: bold;
-        margin-bottom: 12px;
-        border: 1px solid {CASHMERE_HEX};
+        font-weight: 700;
+        margin-bottom: 14px;
+        border: 1px solid rgba(212, 175, 55, 0.45);
     }}
     .treasury-card {{
-        background: {CARD_BLACK};
+        background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%);
         border: 1px solid {BORDER_DARK};
         border-top: 3px solid {CASHMERE_HEX};
-        border-radius: 12px;
-        padding: 14px;
-        margin-bottom: 10px;
+        border-radius: 14px;
+        padding: 16px;
+        margin-bottom: 12px;
+        box-shadow: 0 6px 20px rgba(0,0,0,0.45);
     }}
     .catalog-card {{
-        background: {CARD_BLACK};
+        background: linear-gradient(180deg, {ELEVATED_BLACK} 0%, {CARD_BLACK} 100%);
         border: 1px solid {BORDER_DARK};
-        border-radius: 12px;
+        border-radius: 14px;
         padding: 14px;
         text-align: center;
         margin-bottom: 16px;
-        box-shadow: 0 4px 16px rgba(0,0,0,0.8);
+        box-shadow: 0 8px 22px rgba(0,0,0,0.55);
+    }}
+    .lock-banner {{
+        background: linear-gradient(90deg, rgba(16, 185, 129, 0.12), rgba(24, 27, 33, 0.95));
+        border: 1px solid rgba(16, 185, 129, 0.4);
+        border-left: 4px solid {SAGE_HEX};
+        border-radius: 12px;
+        padding: 12px 16px;
+        margin-bottom: 14px;
     }}
     div[data-testid="stExpander"] {{
         background-color: {CARD_BLACK} !important;
         border: 1px solid {BORDER_DARK} !important;
-        border-radius: 10px !important;
+        border-radius: 12px !important;
+    }}
+    button[kind="primary"] {{
+        background: linear-gradient(135deg, #D4AF37 0%, #B89024 100%) !important;
+        color: #090A0C !important;
+        font-weight: 700 !important;
+        border: none !important;
+        border-radius: 9px !important;
     }}
     </style>
 """, unsafe_allow_html=True)
@@ -614,6 +647,59 @@ def delete_catalog_item_from_sheet(target_sku):
             ws.delete_rows(r_offset)
             return True
     return False
+
+
+def upsert_opening_balance_sheet_row(entry_type, ref_key, display_name, date_ec, qty, unit_val, total_amt, currency, updated_by, notes=""):
+    """Writes or updates a dedicated Opening_Balances row in Google Sheets (single source of truth, prevents duplicate inflation)."""
+    ws = _ensure_sheet(OPENING_BAL_SHEET, OPENING_BAL_HEADERS)
+    all_vals = ws.get_all_values()
+    headers = all_vals[0] if all_vals else list(OPENING_BAL_HEADERS)
+    row_payload = [
+        str(entry_type), str(ref_key), str(display_name), str(date_ec),
+        float(qty), float(unit_val), float(total_amt), str(currency),
+        str(updated_by), str(notes)
+    ]
+    for r_idx, row in enumerate(all_vals[1:], start=2):
+        padded = list(row) + [''] * (len(headers) - len(row))
+        if str(padded[0]).strip() == str(entry_type).strip() and str(padded[1]).strip() == str(ref_key).strip():
+            cells = [gspread.Cell(r_idx, c_i, val) for c_i, val in enumerate(row_payload, start=1)]
+            ws.update_cells(cells, value_input_option='USER_ENTERED')
+            return "updated"
+    ws.append_row(row_payload, value_input_option='USER_ENTERED')
+    return "inserted"
+
+
+def upsert_cash_opening_row(account_name, date_ec, amount, notes):
+    """Ensures each account has at most ONE Opening Balance row in Cash_Accounts (updates existing row instead of duplicating)."""
+    ws_cash = _ensure_sheet("Cash_Accounts", ["Date", "Account", "Type", "Category", "Amount", "Notes"])
+    all_vals = ws_cash.get_all_values()
+    headers = all_vals[0] if all_vals else ["Date", "Account", "Type", "Category", "Amount", "Notes"]
+    new_row = [str(date_ec), str(account_name), "Cash In", "Opening Balance", float(amount), str(notes)]
+    for r_idx, row in enumerate(all_vals[1:], start=2):
+        padded = list(row) + [''] * (len(headers) - len(row))
+        if str(padded[1]).strip() == str(account_name).strip() and str(padded[3]).strip().lower() == "opening balance":
+            cells = [gspread.Cell(r_idx, c_i, val) for c_i, val in enumerate(new_row, start=1)]
+            ws_cash.update_cells(cells, value_input_option='USER_ENTERED')
+            return
+    if float(amount) > 0:
+        ws_cash.append_row(new_row, value_input_option='USER_ENTERED')
+
+
+def upsert_supplier_opening_row(supplier_name, date_ec, amount, notes):
+    """Ensures each supplier has at most ONE Opening Balance row in Supplier_Credit_Ledger."""
+    ws_sc = _ensure_sheet(SUP_CREDIT_SHEET, SUP_CREDIT_HEADERS)
+    all_vals = ws_sc.get_all_values()
+    headers = all_vals[0] if all_vals else list(SUP_CREDIT_HEADERS)
+    for r_idx, row in enumerate(all_vals[1:], start=2):
+        padded = list(row) + [''] * (len(headers) - len(row))
+        if str(padded[2]).strip() == str(supplier_name).strip() and str(padded[3]).strip().lower() == "opening balance":
+            upd_row = [padded[0] or f"SC-OP-{supplier_name[:8]}", str(date_ec), str(supplier_name), "Opening Balance", "OPENING", float(amount), "N/A", str(notes)]
+            cells = [gspread.Cell(r_idx, c_i, val) for c_i, val in enumerate(upd_row, start=1)]
+            ws_sc.update_cells(cells, value_input_option='USER_ENTERED')
+            return
+    if float(amount) > 0:
+        txid = f"SC-OP-{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}"
+        ws_sc.append_row([txid, str(date_ec), str(supplier_name), "Opening Balance", "OPENING", float(amount), "N/A", str(notes)], value_input_option='USER_ENTERED')
 
 
 # =====================================================================
@@ -1249,6 +1335,7 @@ if authenticate():
             "Office_Assets": get_eleganza_tab(sheet, "OFFICE ASSET", "ITEM"),
             "Sup_Credit": get_eleganza_tab(sheet, SUP_CREDIT_SHEET, "Tx_ID"),
             "Showroom_Req": get_eleganza_tab(sheet, SHOWROOM_REQ_SHEET, "SR_ID"),
+            "Opening_Bal": get_eleganza_tab(sheet, OPENING_BAL_SHEET, "Entry_Type"),
         }
 
     data = load_all_erp_data()
@@ -1262,6 +1349,7 @@ if authenticate():
     df_office = data["Office_Assets"]
     df_sup_cred = data["Sup_Credit"]
     df_sr = data["Showroom_Req"]
+    df_opening_bal = data["Opening_Bal"]
 
     # --- CLEAN & PARSE DATAFRAMES ---
     if not df_mgmt.empty:
@@ -1530,92 +1618,192 @@ if authenticate():
                 st.plotly_chart(fig_pie, use_container_width=True)
 
     # =====================================================================
-    # TAB 2: OPENING BALANCES & BRAND LOGO SETUP
+    # TAB 2: OPENING BALANCES (GOOGLE SHEET SYNCED + LOCKED BY DEFAULT) & LOGO
     # =====================================================================
     if "setup" in tab_map:
         with tab_map["setup"]:
-            st.subheader("⚙️ System Initialization: Opening Balances & Brand Logo")
-            st.caption("Configure your starting cash balances across all 3 accounts, set opening warehouse/showroom stock, and customize your brand logo.")
+            st.subheader("⚙️ Opening Balances (Google Sheet Synced) & Brand Setup")
+            st.caption("All opening balances are stored in a dedicated **`Opening_Balances`** Google Sheet tab and locked by default to prevent accidental edits.")
 
-            s_tab1, s_tab2, s_tab3 = st.tabs(["🏦 1. Account Opening Balances", "📦 2. Opening Stock Setup", "🎨 3. Brand Logo Upload"])
+            # Ensure Opening_Balances worksheet exists in Google Sheets
+            _ensure_sheet(OPENING_BAL_SHEET, OPENING_BAL_HEADERS)
 
+            # Read existing opening cash balances from Cash_Accounts / Opening_Balances
+            existing_cash_ops = {"Company Account": 0.0, "SAMI": 0.0, "JO": 0.0}
+            if not df_cash.empty:
+                op_cash_df = df_cash[df_cash['Category'].astype(str).str.strip().str.lower() == 'opening balance']
+                for acc_k in ACCOUNTS:
+                    sub_a = op_cash_df[op_cash_df['Account'].astype(str).str.strip() == acc_k]
+                    if not sub_a.empty:
+                        existing_cash_ops[acc_k] = float(sub_a['Amount'].sum())
+
+            has_cash_opening = any(v > 0 for v in existing_cash_ops.values())
+            if "unlock_cash_opening" not in st.session_state:
+                st.session_state.unlock_cash_opening = False
+            if "unlock_stock_opening" not in st.session_state:
+                st.session_state.unlock_stock_opening = False
+
+            s_tab1, s_tab2, s_tab3, s_tab4 = st.tabs([
+                "🏦 1. Cash Opening Balances",
+                "📦 2. Stock Opening Balances",
+                "📋 3. Google Sheet Opening Ledger",
+                "🎨 4. Brand Logo"
+            ])
+
+            # --- SUB-TAB 1: 3-ACCOUNT CASH OPENING BALANCES (LOCKED ONCE SAVED) ---
             with s_tab1:
-                st.markdown("#### Set Opening Cash Balances for All 3 Accounts")
-                st.info("Opening balances are saved to `Cash_Accounts` under Category `Opening Balance` so your live cash reconciliation starts accurately.")
-                with st.form("opening_cash_form", clear_on_submit=True):
-                    oc1, oc2, oc3 = st.columns(3)
-                    op_comp = oc1.number_input("Company Account Opening Balance (ETB):", min_value=0.0, value=0.0, step=1000.0)
-                    op_sami = oc2.number_input("SAMI Account Opening Balance (ETB):", min_value=0.0, value=0.0, step=1000.0)
-                    op_jo = oc3.number_input("JO Account Opening Balance (ETB):", min_value=0.0, value=0.0, step=1000.0)
-                    op_date_g = st.date_input("Opening Balance Effective Date (GC):", value=today_greg)
-                    op_note = st.text_input("Reference Note:", value="Initial System Opening Balance")
+                if has_cash_opening and not st.session_state.unlock_cash_opening:
+                    st.markdown(f"""
+                        <div class="lock-banner">
+                            <span style="color:{SAGE_HEX}; font-weight:700; font-size:13px;">🔒 LOCKED — Initial Cash Opening Balances Recorded in Google Sheets</span><br>
+                            <span style="color:{STONE_HEX}; font-size:11.5px;">These starting balances are locked from accidental edits. Click <b>Unlock to Edit</b> below only if an authorized manager needs to correct them.</span>
+                        </div>
+                    """, unsafe_allow_html=True)
 
-                    if st.form_submit_button("💾 Save Opening Balances for All Accounts", type="primary"):
-                        try:
-                            ws_cash = _ensure_sheet("Cash_Accounts", ["Date", "Account", "Type", "Category", "Amount", "Notes"])
-                            eth_op = to_ethiopian_short(op_date_g)
-                            rows_to_add = []
-                            for acc_name, amt_val in [("Company Account", op_comp), ("SAMI", op_sami), ("JO", op_jo)]:
-                                if amt_val > 0:
-                                    rows_to_add.append([eth_op, acc_name, "Cash In", "Opening Balance", float(amt_val), op_note])
-                            if rows_to_add:
-                                ws_cash.append_rows(rows_to_add, value_input_option='USER_ENTERED')
-                                load_all_erp_data.clear()
-                                st.success(f"✅ Saved {len(rows_to_add)} account opening balance(s) effective {eth_op} EC!")
-                                st.rerun()
-                            else:
-                                st.warning("Enter an opening balance greater than 0 for at least one account.")
-                        except Exception as e:
-                            st.error(f"Failed to save opening balances: {e}")
+                    lk1, lk2, lk3 = st.columns(3)
+                    lk1.metric("Company Account Opening", f"ETB {existing_cash_ops['Company Account']:,.2f}", "Locked")
+                    lk2.metric("SAMI Account Opening", f"ETB {existing_cash_ops['SAMI']:,.2f}", "Locked")
+                    lk3.metric("JO Account Opening", f"ETB {existing_cash_ops['JO']:,.2f}", "Locked")
 
-            with s_tab2:
-                st.markdown("#### Set Opening Stock Quantities & Unit Valuation")
-                st.caption("Set starting physical stock for existing SKUs or add new opening inventory items (posts to `Stock Management` and logs an `OPENING-STOCK` entry in `STOCK IN`).")
-                if not df_mgmt.empty:
-                    with st.form("opening_stock_existing_form"):
-                        st.markdown("**Option A: Set / Adjust Opening Stock on Existing Catalog SKU**")
-                        os1, os2, os3, os4 = st.columns([2.2, 1, 1.2, 1])
-                        sku_list_op = df_mgmt['ITEM CODE'].astype(str).tolist()
-                        sel_op_sku = os1.selectbox("Select SKU:", sku_list_op)
-                        cur_r_op = df_mgmt[df_mgmt['ITEM CODE'].astype(str) == sel_op_sku].iloc[0]
-                        op_qty = os2.number_input("Opening Qty:", min_value=0.0, value=max(0.0, clean_num(cur_r_op.get('STOCK AVAILABLE', 0))), step=1.0)
-                        op_unit_cost = os3.number_input("Unit Cost / Price (ETB):", min_value=0.0, value=max(0.0, clean_num(cur_r_op.get('price', 0))), step=100.0)
-                        op_min_stk = os4.number_input("Min Stock Alert:", min_value=0.0, value=max(1.0, clean_num(cur_r_op.get('MIN STOCK', 1))), step=1.0)
+                    if st.button("🔓 Unlock Cash Opening Balances for Correction", key="btn_unlock_cash"):
+                        st.session_state.unlock_cash_opening = True
+                        st.rerun()
+                else:
+                    if has_cash_opening:
+                        st.warning("⚠️ Edit Mode Unlocked — Saving will overwrite the existing Opening Balance rows in `Opening_Balances` and `Cash_Accounts` (no duplicates created).")
+                    else:
+                        st.info("Enter your starting cash balances once. After saving, they will automatically lock.")
 
-                        if st.form_submit_button("💾 Apply Opening Stock to Selected SKU", type="primary"):
+                    with st.form("opening_cash_form"):
+                        oc1, oc2, oc3 = st.columns(3)
+                        op_comp = oc1.number_input("Company Account Opening (ETB):", min_value=0.0, value=float(existing_cash_ops["Company Account"]), step=1000.0)
+                        op_sami = oc2.number_input("SAMI Account Opening (ETB):", min_value=0.0, value=float(existing_cash_ops["SAMI"]), step=1000.0)
+                        op_jo = oc3.number_input("JO Account Opening (ETB):", min_value=0.0, value=float(existing_cash_ops["JO"]), step=1000.0)
+                        op_date_g = st.date_input("Effective Date (GC):", value=today_greg)
+                        op_note = st.text_input("Reference Note:", value="Initial System Opening Balance")
+
+                        c_save, c_cancel = st.columns([2, 1])
+                        submitted_cash = c_save.form_submit_button("💾 Save & Lock Cash Opening Balances", type="primary", use_container_width=True)
+                        if has_cash_opening and c_cancel.form_submit_button("🔒 Cancel & Re-Lock", use_container_width=True):
+                            st.session_state.unlock_cash_opening = False
+                            st.rerun()
+
+                        if submitted_cash:
                             try:
-                                status_op = "Out of Stock" if op_qty <= 0 else ("Minimum Amount" if op_qty <= op_min_stk else "Available")
-                                upd = {
-                                    "ITEM CODE": sel_op_sku,
-                                    "ITEM NAME": str(cur_r_op.get('ITEM NAME', '')),
-                                    "CATEGORY": str(cur_r_op.get('CATEGORY', 'Furniture')),
-                                    "Measure": str(cur_r_op.get('Measure', 'Pcs')),
-                                    "MIN STOCK": float(op_min_stk),
-                                    "STOCK IN": float(op_qty),
-                                    "STOCK OUT": 0.0,
-                                    "STOCK AVAILABLE": float(op_qty),
-                                    "price": float(op_unit_cost),
-                                    "total price": float(op_qty * op_unit_cost),
-                                    "STATUS": status_op
-                                }
-                                update_catalog_item_in_sheet(sel_op_sku, upd)
-                                if op_qty > 0:
-                                    ws_in = _get_sheets_global().worksheet("STOCK IN")
-                                    ws_in.append_row([
-                                        f"OP-{sel_op_sku}", to_ethiopian_short(today_greg), str(cur_r_op.get('ITEM NAME', '')),
-                                        sel_op_sku, str(cur_r_op.get('Measure', 'Pcs')), float(op_qty),
-                                        float(op_unit_cost), 0.0, float(op_qty * op_unit_cost), 0.0,
-                                        "Opening Stock", False, "Company Account"
-                                    ], value_input_option='USER_ENTERED')
+                                eth_op = to_ethiopian_short(op_date_g)
+                                for acc_name, amt_val in [("Company Account", op_comp), ("SAMI", op_sami), ("JO", op_jo)]:
+                                    upsert_cash_opening_row(acc_name, eth_op, amt_val, op_note)
+                                    upsert_opening_balance_sheet_row(
+                                        "Cash Account", acc_name, acc_name, eth_op,
+                                        1.0, float(amt_val), float(amt_val), "ETB", user_name, op_note
+                                    )
+                                st.session_state.unlock_cash_opening = False
                                 load_all_erp_data.clear()
-                                st.success(f"✅ Opening stock for {sel_op_sku} set to {op_qty:,.0f} units!")
+                                st.success(f"✅ Cash opening balances saved to Google Sheets (`Opening_Balances` & `Cash_Accounts`) and locked!")
                                 st.rerun()
                             except Exception as e:
-                                st.error(f"Failed to update opening stock: {e}")
+                                st.error(f"Failed to save opening balances: {e}")
 
+            # --- SUB-TAB 2: STOCK OPENING BALANCES (LOCKED BY DEFAULT + BULK GOOGLE SHEET ENTRY) ---
+            with s_tab2:
+                st.markdown("#### Initial Warehouse & Showroom Stock Opening Balances")
+                if not st.session_state.unlock_stock_opening:
+                    st.markdown(f"""
+                        <div class="lock-banner">
+                            <span style="color:{SAGE_HEX}; font-weight:700; font-size:13px;">🔒 LOCKED — Stock Opening Balances Protected</span><br>
+                            <span style="color:{STONE_HEX}; font-size:11.5px;">Stock opening entries are locked during normal daily operations so staff cannot overwrite starting inventory.</span>
+                        </div>
+                    """, unsafe_allow_html=True)
+
+                    if not df_opening_bal.empty and 'Entry_Type' in df_opening_bal.columns:
+                        stk_ops_view = df_opening_bal[df_opening_bal['Entry_Type'].astype(str) == 'Inventory SKU']
+                        if not stk_ops_view.empty:
+                            st.dataframe(stk_ops_view, use_container_width=True, hide_index=True)
+
+                    if st.button("🔓 Unlock Stock Opening Setup", key="btn_unlock_stock"):
+                        st.session_state.unlock_stock_opening = True
+                        st.rerun()
+                else:
+                    col_lk_hdr1, col_lk_hdr2 = st.columns([3, 1])
+                    col_lk_hdr1.warning("⚠️ Stock Opening Setup Unlocked — Changes write directly to `Opening_Balances`, `Stock Management`, and `STOCK IN`.")
+                    if col_lk_hdr2.button("🔒 Lock Stock Opening", use_container_width=True):
+                        st.session_state.unlock_stock_opening = False
+                        st.rerun()
+
+                    if not df_mgmt.empty:
+                        with st.form("opening_stock_existing_form"):
+                            os1, os2, os3, os4 = st.columns([2.2, 1, 1.2, 1])
+                            sku_list_op = df_mgmt['ITEM CODE'].astype(str).tolist()
+                            sel_op_sku = os1.selectbox("Select SKU:", sku_list_op)
+                            cur_r_op = df_mgmt[df_mgmt['ITEM CODE'].astype(str) == sel_op_sku].iloc[0]
+                            op_qty = os2.number_input("Opening Qty:", min_value=0.0, value=max(0.0, clean_num(cur_r_op.get('STOCK AVAILABLE', 0))), step=1.0)
+                            op_unit_cost = os3.number_input("Unit Cost / Price (ETB):", min_value=0.0, value=max(0.0, clean_num(cur_r_op.get('price', 0))), step=100.0)
+                            op_min_stk = os4.number_input("Min Stock Alert:", min_value=0.0, value=max(1.0, clean_num(cur_r_op.get('MIN STOCK', 1))), step=1.0)
+
+                            if st.form_submit_button("💾 Save Opening Stock to Google Sheet & Lock", type="primary"):
+                                try:
+                                    eth_op_s = to_ethiopian_short(today_greg)
+                                    iname_op = str(cur_r_op.get('ITEM NAME', ''))
+                                    status_op = "Out of Stock" if op_qty <= 0 else ("Minimum Amount" if op_qty <= op_min_stk else "Available")
+                                    upd = {
+                                        "ITEM CODE": sel_op_sku,
+                                        "ITEM NAME": iname_op,
+                                        "CATEGORY": str(cur_r_op.get('CATEGORY', 'Furniture')),
+                                        "Measure": str(cur_r_op.get('Measure', 'Pcs')),
+                                        "MIN STOCK": float(op_min_stk),
+                                        "STOCK IN": float(op_qty),
+                                        "STOCK OUT": 0.0,
+                                        "STOCK AVAILABLE": float(op_qty),
+                                        "price": float(op_unit_cost),
+                                        "total price": float(op_qty * op_unit_cost),
+                                        "STATUS": status_op
+                                    }
+                                    update_catalog_item_in_sheet(sel_op_sku, upd)
+                                    upsert_opening_balance_sheet_row(
+                                        "Inventory SKU", sel_op_sku, iname_op, eth_op_s,
+                                        float(op_qty), float(op_unit_cost), float(op_qty * op_unit_cost),
+                                        "ETB", user_name, "Opening Inventory Valuation"
+                                    )
+                                    ws_in = _get_sheets_global().worksheet("STOCK IN")
+                                    existing_op_rows = _find_all_matching_rows(ws_in, lambda r: str(r.get("REF NO", "")).strip() == f"OP-{sel_op_sku}")
+                                    if existing_op_rows:
+                                        ws_in.update(f"A{existing_op_rows[0]}:M{existing_op_rows[0]}", [[
+                                            f"OP-{sel_op_sku}", eth_op_s, iname_op,
+                                            sel_op_sku, str(cur_r_op.get('Measure', 'Pcs')), float(op_qty),
+                                            float(op_unit_cost), 0.0, float(op_qty * op_unit_cost), 0.0,
+                                            "Opening Stock", False, "Company Account"
+                                        ]], value_input_option='USER_ENTERED')
+                                    elif op_qty > 0:
+                                        ws_in.append_row([
+                                            f"OP-{sel_op_sku}", eth_op_s, iname_op,
+                                            sel_op_sku, str(cur_r_op.get('Measure', 'Pcs')), float(op_qty),
+                                            float(op_unit_cost), 0.0, float(op_qty * op_unit_cost), 0.0,
+                                            "Opening Stock", False, "Company Account"
+                                        ], value_input_option='USER_ENTERED')
+
+                                    st.session_state.unlock_stock_opening = False
+                                    load_all_erp_data.clear()
+                                    st.success(f"✅ Opening stock for {sel_op_sku} recorded in Google Sheets and locked!")
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"Failed to update opening stock: {e}")
+
+            # --- SUB-TAB 3: MASTER GOOGLE SHEET OPENING_BALANCES LEDGER (READ-ONLY VIEW) ---
             with s_tab3:
+                st.markdown("#### 📋 Master `Opening_Balances` Google Sheet Tab (Audit View)")
+                st.caption("Every Cash Account, Inventory SKU, and Supplier Credit opening entry is consolidated in your Google Sheet tab **`Opening_Balances`**.")
+                ws_ob_live = _ensure_sheet(OPENING_BAL_SHEET, OPENING_BAL_HEADERS)
+                ob_recs = _get_all_records_robust(ws_ob_live)
+                if ob_recs:
+                    df_ob_show = pd.DataFrame(ob_recs)
+                    st.dataframe(df_ob_show, use_container_width=True, hide_index=True)
+                else:
+                    st.info("Your `Opening_Balances` tab in Google Sheets has been created and is ready. Save your Cash, Stock, or Supplier opening balances to populate it.")
+
+            # --- SUB-TAB 4: BRAND LOGO ---
+            with s_tab4:
                 st.markdown("#### Upload or Replace Official Logo (`logo.png`)")
-                st.write("To make your logo permanent across restarts, save your logo file as **`logo.png`** in the same directory as `app.py`. You can also upload it here to apply immediately:")
+                st.write("Save your logo file as **`logo.png`** in the same folder as `app.py` for permanent storage, or upload it below:")
                 up_logo = st.file_uploader("Upload Brand Logo (PNG / JPG):", type=["png", "jpg", "jpeg"])
                 if up_logo is not None:
                     raw_l = up_logo.read()
@@ -2247,29 +2435,40 @@ if authenticate():
                             st.warning("Enter an amount greater than 0.")
 
             with c_op_col:
-                st.markdown("#### 🏁 Set Supplier Opening Credit Balance")
-                with st.form("open_supplier_credit_form", clear_on_submit=True):
-                    sup_choices_op = supplier_names_all if supplier_names_all else ["Ismael", "Ron (Phoenix)", "Semhar", "Chinese Supplier"]
-                    op_sup_sel = st.selectbox("Supplier Name:", sup_choices_op, key="op_sup_box")
-                    op_sup_custom = st.text_input("Or New Supplier Name (Optional):")
-                    op_sup_amt = st.number_input("Opening Unpaid Credit Balance (ETB):", min_value=0.0, step=1000.0)
-                    op_sup_note = st.text_input("Notes:", value="Opening Payable Balance")
+                st.markdown("#### 🏁 Supplier Opening Credit Balance (Google Sheet Synced)")
+                if "unlock_sup_opening" not in st.session_state:
+                    st.session_state.unlock_sup_opening = False
 
-                    if st.form_submit_button("💾 Save Supplier Opening Balance", use_container_width=True):
-                        final_sup = op_sup_custom.strip() if op_sup_custom.strip() else op_sup_sel
-                        if op_sup_amt > 0 and final_sup:
-                            try:
-                                ws_sc = _ensure_sheet(SUP_CREDIT_SHEET, SUP_CREDIT_HEADERS)
-                                txid = f"SC-OP-{datetime.datetime.now().strftime('%Y%m%d%H%M%S')}"
-                                ws_sc.append_row([
-                                    txid, to_ethiopian_short(today_greg), final_sup, "Opening Balance",
-                                    "OPENING", float(op_sup_amt), "N/A", op_sup_note
-                                ], value_input_option='USER_ENTERED')
-                                load_all_erp_data.clear()
-                                st.success(f"✅ Opening credit balance of ETB {op_sup_amt:,.2f} saved for {final_sup}!")
-                                st.rerun()
-                            except Exception as e:
-                                st.error(f"Error saving opening credit: {e}")
+                has_sup_ops = (not df_sup_cred.empty and (df_sup_cred['Tx_Type'].astype(str).str.lower() == 'opening balance').any())
+                if has_sup_ops and not st.session_state.unlock_sup_opening:
+                    st.info("🔒 Supplier opening balances are locked in `Opening_Balances` & `Supplier_Credit_Ledger`.")
+                    if st.button("🔓 Unlock Supplier Opening Balance", key="btn_unlock_sup_op"):
+                        st.session_state.unlock_sup_opening = True
+                        st.rerun()
+                else:
+                    with st.form("open_supplier_credit_form", clear_on_submit=True):
+                        sup_choices_op = supplier_names_all if supplier_names_all else ["Ismael", "Ron (Phoenix)", "Semhar", "Chinese Supplier"]
+                        op_sup_sel = st.selectbox("Supplier Name:", sup_choices_op, key="op_sup_box")
+                        op_sup_custom = st.text_input("Or New Supplier Name (Optional):")
+                        op_sup_amt = st.number_input("Opening Unpaid Credit Balance (ETB):", min_value=0.0, step=1000.0)
+                        op_sup_note = st.text_input("Notes:", value="Opening Payable Balance")
+
+                        if st.form_submit_button("💾 Save & Lock Supplier Opening Balance", use_container_width=True):
+                            final_sup = op_sup_custom.strip() if op_sup_custom.strip() else op_sup_sel
+                            if op_sup_amt >= 0 and final_sup:
+                                try:
+                                    eth_sc_d = to_ethiopian_short(today_greg)
+                                    upsert_supplier_opening_row(final_sup, eth_sc_d, op_sup_amt, op_sup_note)
+                                    upsert_opening_balance_sheet_row(
+                                        "Supplier Credit", final_sup, final_sup, eth_sc_d,
+                                        1.0, float(op_sup_amt), float(op_sup_amt), "ETB", user_name, op_sup_note
+                                    )
+                                    st.session_state.unlock_sup_opening = False
+                                    load_all_erp_data.clear()
+                                    st.success(f"✅ Opening credit balance of ETB {op_sup_amt:,.2f} saved to Google Sheets & locked for {final_sup}!")
+                                    st.rerun()
+                                except Exception as e:
+                                    st.error(f"Error saving opening credit: {e}")
 
             if not df_sup_cred.empty:
                 st.markdown("#### 📜 Supplier Credit & Repayment Ledger")
@@ -2613,7 +2812,7 @@ if authenticate():
                                     c_ap = hdr.index("Approver") + 1
                                     c_dt = hdr.index("Approved_Date") + 1
                                     t_ids = {it.get("Report_ID", "") for it in items}
-                                    t_rows = __find_all_matching_rows(ws_rep, lambda rec: rec.get("Report_ID") in t_ids)
+                                    t_rows = _find_all_matching_rows(ws_rep, lambda rec: rec.get("Report_ID") in t_ids)
                                     for r_num in t_rows:
                                         ws_rep.update_cell(r_num, c_st, "Approved")
                                         ws_rep.update_cell(r_num, c_ap, user_name)
