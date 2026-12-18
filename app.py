@@ -13,7 +13,11 @@ from google.oauth2 import service_account
 from fpdf import FPDF
 from kenat import Kenat
 import os
+import time
+import random
+import importlib
 import urllib.request
+from functools import lru_cache
 from collections import defaultdict
 
 st.set_page_config(
@@ -86,15 +90,23 @@ ETH_MONTHS = [
     "Megabit", "Miazia", "Ginbot", "Sene", "Hamle", "Nehase", "Pagume"
 ]
 
-# --- AUTO-DOWNLOAD FONTS FOR PDF ---
-try:
-    if not os.path.exists('DejaVuSans.ttf'):
-        urllib.request.urlretrieve("https://unpkg.com/dejavu-fonts-ttf@2.37/ttf/DejaVuSans.ttf", "DejaVuSans.ttf")
-    if not os.path.exists('DejaVuSans-Bold.ttf'):
-        urllib.request.urlretrieve("https://unpkg.com/dejavu-fonts-ttf@2.37/ttf/DejaVuSans-Bold.ttf", "DejaVuSans-Bold.ttf")
-    font_ready = True
-except Exception:
-    font_ready = False
+# --- AUTO-DOWNLOAD FONTS FOR PDF (runs once per server process, never blocks reruns) ---
+@st.cache_resource(show_spinner=False)
+def _ensure_fonts():
+    ok = True
+    for fn in ("DejaVuSans.ttf", "DejaVuSans-Bold.ttf"):
+        if os.path.exists(fn):
+            continue
+        try:
+            req = urllib.request.Request(f"https://unpkg.com/dejavu-fonts-ttf@2.37/ttf/{fn}", headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8) as r, open(fn, "wb") as f:
+                f.write(r.read())
+        except Exception:
+            ok = False
+    return ok
+
+
+font_ready = _ensure_fonts()
 
 
 def _find_local_logo():
@@ -108,14 +120,15 @@ def _find_local_logo():
 
 
 def get_processed_logo_bytes(mode="dark_ui"):
-    """
-    Converts your logo (including light-background logos like #F2F1EC) into:
-    - 'dark_ui': Crisp white transparent PNG for dark UI headers/sidebars
-    - 'light_pdf': Crisp charcoal transparent PNG for white/ivory PDF headers
-    """
+    """dark_ui = white transparent logo for the dark UI, light_pdf = charcoal transparent logo for PDFs."""
     raw_bytes = _find_local_logo()
     if not raw_bytes:
         return None
+    return _process_logo(raw_bytes, mode)
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def _process_logo(raw_bytes, mode):
     try:
         img = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
         datas = img.getdata()
@@ -463,13 +476,19 @@ div[data-testid="stMetricValue"] { font-variant-numeric: tabular-nums; }
 
 
 # --- ETHIOPIAN CALENDAR & DATA HELPERS ---
+@lru_cache(maxsize=50000)
+def _eth_parts(d):
+    e = Kenat(d).get_ethiopian()
+    return int(e['year']), int(e['month']), int(e['day'])
+
+
 def to_ethiopian(date_val):
     if pd.isna(date_val):
         return ""
     try:
         dt = date_val.date() if hasattr(date_val, 'date') else date_val
-        eth = Kenat(dt).get_ethiopian()
-        return f"{eth['day']:02d}/{eth['month']:02d}/{eth['year']} EC ({ETH_MONTHS[eth['month']-1]})"
+        y, m, d = _eth_parts(dt)
+        return f"{d:02d}/{m:02d}/{y} EC ({ETH_MONTHS[m-1]})"
     except Exception:
         return str(date_val)
 
@@ -479,8 +498,8 @@ def to_ethiopian_short(date_val):
         return ""
     try:
         dt = date_val.date() if hasattr(date_val, 'date') else date_val
-        eth = Kenat(dt).get_ethiopian()
-        return f"{eth['day']:02d}/{eth['month']:02d}/{eth['year']}"
+        y, m, d = _eth_parts(dt)
+        return f"{d:02d}/{m:02d}/{y}"
     except Exception:
         return str(date_val)
 
@@ -503,10 +522,8 @@ def get_greg_from_eth(eth_y, eth_m, eth_d):
         return pd.NaT
 
 
-def parse_smart_eth_or_greg_date(val):
-    if pd.isna(val) or str(val).strip() in ('', 'DATE', 'date', 'Date'):
-        return pd.NaT
-    s = str(val).strip()
+@lru_cache(maxsize=50000)
+def _parse_smart_cached(s):
     parts = s.split('/')
     if len(parts) == 3:
         try:
@@ -518,6 +535,12 @@ def parse_smart_eth_or_greg_date(val):
         except Exception:
             pass
     return pd.to_datetime(s, dayfirst=True, errors='coerce')
+
+
+def parse_smart_eth_or_greg_date(val):
+    if pd.isna(val) or str(val).strip() in ('', 'DATE', 'date', 'Date'):
+        return pd.NaT
+    return _parse_smart_cached(str(val).strip())
 
 
 def clean_num(val):
@@ -536,37 +559,122 @@ def get_sheet_url():
     return st.secrets.get("eleganza_url", st.secrets.get("sofabet_url", ""))
 
 
+@st.cache_resource(show_spinner=False)
 def get_google_creds():
-    scope = ['https://spreadsheets.google.com/feeds', 'https://www.googleapis.com/auth/drive']
+    scope = ['https://www.googleapis.com/auth/spreadsheets', 'https://www.googleapis.com/auth/drive']
     try:
         if "gcp_service_account" in st.secrets:
             secret_data = st.secrets["gcp_service_account"]
             if "key_base64" in secret_data:
                 json_str = base64.b64decode(secret_data["key_base64"]).decode('utf-8')
-                key_dict = json.loads(json_str)
-                return service_account.Credentials.from_service_account_info(key_dict, scopes=scope)
-            else:
-                return service_account.Credentials.from_service_account_info(secret_data, scopes=scope)
+                return service_account.Credentials.from_service_account_info(json.loads(json_str), scopes=scope)
+            return service_account.Credentials.from_service_account_info(dict(secret_data), scopes=scope)
     except Exception:
-        return service_account.Credentials.from_service_account_file('key.json', scopes=scope)
+        pass
+    return service_account.Credentials.from_service_account_file('key.json', scopes=scope)
+
+
+@st.cache_resource(show_spinner=False)
+def _install_gspread_retry():
+    """Google allows ~60 reads/min per user. On HTTP 429/503 (or a dropped connection) wait and retry
+    automatically instead of crashing the page. Covers every gspread call in the app."""
+    import requests
+
+    def wrap(orig):
+        def inner(*a, **k):
+            delay = 1.0
+            for attempt in range(6):
+                try:
+                    return orig(*a, **k)
+                except gspread.exceptions.APIError as e:
+                    code = getattr(getattr(e, "response", None), "status_code", None)
+                    if code not in (429, 503) or attempt == 5:
+                        raise
+                except requests.exceptions.ConnectionError:
+                    if attempt == 5:
+                        raise
+                time.sleep(delay + random.random())
+                delay = min(delay * 2, 20)
+        inner._retrying = True
+        return inner
+
+    for mod, cls_name in (("gspread.http_client", "HTTPClient"), ("gspread.client", "Client")):
+        try:
+            cls = getattr(importlib.import_module(mod), cls_name)
+        except Exception:
+            continue
+        fn = cls.__dict__.get("request")
+        if fn is not None and not getattr(fn, "_retrying", False):
+            cls.request = wrap(fn)
+    return True
+
+
+@st.cache_resource(show_spinner=False)
+def _get_client():
+    _install_gspread_retry()
+    return gspread.authorize(get_google_creds())
+
+
+@st.cache_resource(show_spinner=False)
+def _get_spreadsheet():
+    return _get_client().open_by_url(get_sheet_url())
+
+
+@st.cache_resource(show_spinner=False)
+def _ws_cache():
+    return {"ws": {}, "ensured": set()}
+
+
+def _refresh_ws_registry():
+    c = _ws_cache()
+    c["ws"] = {w.title: w for w in _get_spreadsheet().worksheets()}
+    return c["ws"]
+
+
+def _reset_ws_cache():
+    c = _ws_cache()
+    c["ws"].clear()
+    c["ensured"].clear()
+
+
+def _get_ws(title):
+    c = _ws_cache()
+    if title not in c["ws"]:
+        _refresh_ws_registry()
+    if title not in c["ws"]:
+        raise gspread.WorksheetNotFound(title)
+    return c["ws"][title]
+
+
+class _SheetShim:
+    """Drop-in for the old Spreadsheet object: .worksheet() is served from cache (no extra API call)."""
+    def worksheet(self, title):
+        return _get_ws(title)
+
+    def __getattr__(self, name):
+        return getattr(_get_spreadsheet(), name)
 
 
 def _get_sheets_global():
-    creds = get_google_creds()
-    return gspread.authorize(creds).open_by_url(get_sheet_url())
+    return _SheetShim()
 
 
 def _ensure_sheet(ws_name, headers):
-    sh = _get_sheets_global()
+    c = _ws_cache()
+    if ws_name in c["ensured"] and ws_name in c["ws"]:
+        return c["ws"][ws_name]
     try:
-        ws = sh.worksheet(ws_name)
+        ws = _get_ws(ws_name)
         first_row = ws.row_values(1)
         if not first_row or first_row[0] != headers[0]:
             ws.insert_row(headers, index=1)
+        c["ensured"].add(ws_name)
         return ws
     except gspread.WorksheetNotFound:
-        ws = sh.add_worksheet(title=ws_name, rows=2000, cols=len(headers))
+        ws = _get_spreadsheet().add_worksheet(title=ws_name, rows=2000, cols=len(headers))
         ws.append_row(headers)
+        c["ws"][ws_name] = ws
+        c["ensured"].add(ws_name)
         return ws
 
 
@@ -612,23 +720,22 @@ def _find_all_matching_rows(ws, match_fn):
     return out
 
 
-def get_eleganza_tab(sheet, tab_name, anchor_col):
+def _tab_df_from_raw(raw, anchor_col):
     try:
-        raw = sheet.worksheet(tab_name).get_all_values()
         if not raw:
             return pd.DataFrame()
+        width = max(len(r) for r in raw)
+        raw = [list(r) + [''] * (width - len(r)) for r in raw]
         header_idx = None
         for idx, row in enumerate(raw[:15]):
-            cleaned = [str(c).strip() for c in row]
-            if anchor_col in cleaned:
+            if anchor_col in [str(c).strip() for c in row]:
                 header_idx = idx
                 break
         if header_idx is None:
             return pd.DataFrame()
 
         headers = [str(c).strip() if str(c).strip() != '' else f"Col_{i}" for i, c in enumerate(raw[header_idx])]
-        seen = {}
-        unique_headers = []
+        seen, unique_headers = {}, []
         for h in headers:
             if h in seen:
                 seen[h] += 1
@@ -637,13 +744,133 @@ def get_eleganza_tab(sheet, tab_name, anchor_col):
                 seen[h] = 0
                 unique_headers.append(h)
 
-        rows = raw[header_idx + 1:]
-        df = pd.DataFrame(rows, columns=unique_headers)
+        df = pd.DataFrame(raw[header_idx + 1:], columns=unique_headers)
         df = df.replace('', pd.NA).dropna(how='all')
         df = df[df[anchor_col].astype(str).str.strip() != anchor_col]
         return df.reset_index(drop=True)
     except Exception:
         return pd.DataFrame()
+
+
+def get_eleganza_tab(sheet, tab_name, anchor_col):
+    """Kept for backward compatibility (single-tab read)."""
+    try:
+        return _tab_df_from_raw(sheet.worksheet(tab_name).get_all_values(), anchor_col)
+    except Exception:
+        return pd.DataFrame()
+
+
+def _sq(title):
+    return "'" + title.replace("'", "''") + "'"
+
+
+def _fetch_raw_tabs(titles):
+    """ONE metadata call + ONE batched values call for every tab (was ~2 calls per tab)."""
+    sh = _get_spreadsheet()
+    existing = _refresh_ws_registry()
+    wanted = [t for t in titles if t in existing]
+    out = {t: [] for t in titles}
+    if wanted:
+        res = sh.values_batch_get(ranges=[_sq(t) for t in wanted])
+        for t, vr in zip(wanted, res.get("valueRanges", [])):
+            out[t] = vr.get("values", [])
+    return out
+
+
+def _clean_frames(d):
+    """All numeric / date cleaning, done once per cache refresh instead of on every click."""
+    df_mgmt, df_in, df_out = d["Stock_Mgmt"], d["Stock_In"], d["Stock_Out"]
+    df_cost, df_cash, df_sup_cred = d["Costs"], d["Cash"], d["Sup_Credit"]
+
+    if not df_mgmt.empty:
+        for c in ['MIN STOCK', 'STOCK IN', 'STOCK OUT', 'STOCK AVAILABLE', 'price', 'total price']:
+            if c in df_mgmt.columns:
+                df_mgmt[c] = df_mgmt[c].apply(clean_num)
+        df_mgmt = df_mgmt[df_mgmt['ITEM CODE'].notna() & (df_mgmt['ITEM CODE'].astype(str).str.strip() != '')]
+
+    if not df_in.empty:
+        df_in['Parsed_Date'] = df_in['DATE'].apply(parse_smart_eth_or_greg_date) if 'DATE' in df_in.columns else pd.NaT
+        df_in['Date_EC'] = df_in['Parsed_Date'].apply(to_ethiopian_short)
+        for c in ['STOCK IN', 'PRICE', 'credit price', 'TOTAL PRICE', 'total credit price']:
+            if c in df_in.columns:
+                df_in[c] = df_in[c].apply(clean_num)
+        df_in = df_in[df_in['STOCK IN'] > 0]
+
+    if not df_out.empty:
+        d_col = 'DATE' if 'DATE' in df_out.columns else ('date' if 'date' in df_out.columns else None)
+        df_out['Parsed_Date'] = df_out[d_col].apply(parse_smart_eth_or_greg_date) if d_col else pd.NaT
+        df_out['Date_EC'] = df_out['Parsed_Date'].apply(to_ethiopian_short)
+        for c in ['STOCK OUT', 'PRICE', 'TOTAL PRICE']:
+            if c in df_out.columns:
+                df_out[c] = df_out[c].apply(clean_num)
+        df_out = df_out[df_out['STOCK OUT'] > 0]
+
+    if not df_cost.empty:
+        df_cost['Parsed_Date'] = df_cost['DATE'].apply(parse_smart_eth_or_greg_date) if 'DATE' in df_cost.columns else pd.NaT
+        df_cost['Date_EC'] = df_cost['Parsed_Date'].apply(to_ethiopian_short)
+        if 'amount' in df_cost.columns:
+            df_cost['amount'] = df_cost['amount'].apply(clean_num)
+        df_cost = df_cost[df_cost['amount'] > 0]
+
+    if not df_cash.empty:
+        df_cash['Parsed_Date'] = df_cash['Date'].apply(parse_smart_eth_or_greg_date) if 'Date' in df_cash.columns else pd.NaT
+        df_cash['Date_EC'] = df_cash['Parsed_Date'].apply(to_ethiopian_short)
+        if 'Amount' in df_cash.columns:
+            df_cash['Amount'] = df_cash['Amount'].apply(clean_num)
+        df_cash = df_cash[df_cash['Amount'] > 0]
+
+    if not df_sup_cred.empty:
+        df_sup_cred['Parsed_Date'] = df_sup_cred['Date_EC'].apply(parse_smart_eth_or_greg_date) if 'Date_EC' in df_sup_cred.columns else pd.NaT
+        if 'Amount' in df_sup_cred.columns:
+            df_sup_cred['Amount'] = df_sup_cred['Amount'].apply(clean_num)
+
+    # Unit cost map for COGS / gross profit (was rebuilt with iterrows on every click)
+    unit_cost_map = {}
+    if not df_mgmt.empty and 'ITEM CODE' in df_mgmt.columns and 'price' in df_mgmt.columns:
+        for sku, p in zip(df_mgmt['ITEM CODE'].astype(str).str.strip().str.upper(), df_mgmt['price']):
+            if sku and p > 0:
+                unit_cost_map[sku] = p
+    if not df_in.empty:
+        for r in df_in.to_dict('records'):
+            p = clean_num(r.get('PRICE', 0)) or clean_num(r.get('credit price', 0))
+            if p <= 0 and clean_num(r.get('STOCK IN', 0)) > 0:
+                tot_in = clean_num(r.get('TOTAL PRICE', 0)) or clean_num(r.get('total credit price', 0))
+                if tot_in > 0:
+                    p = tot_in / clean_num(r.get('STOCK IN', 1))
+            if p > 0:
+                sku_in = str(r.get('ITEM NUMBER', '')).strip().upper()
+                name_in = str(r.get('ITEM NAME', '')).strip().upper()
+                if sku_in:
+                    unit_cost_map[sku_in] = p
+                if name_in:
+                    unit_cost_map[name_in] = p
+
+    out = dict(d)
+    out.update({"Stock_Mgmt": df_mgmt, "Stock_In": df_in, "Stock_Out": df_out, "Costs": df_cost,
+                "Cash": df_cash, "Sup_Credit": df_sup_cred, "unit_cost_map": unit_cost_map})
+    return out
+
+
+_TAB_SPECS = [
+    ("Stock_Mgmt", "Stock Management", "ITEM CODE"),
+    ("Stock_In", "STOCK IN", "ITEM NAME"),
+    ("Stock_Out", "Stock OUT", "ITEM NUMBER"),
+    ("Suppliers", "suppliers information", "Name"),
+    ("Costs", "cost", "DATE"),
+    ("Cash", "Cash_Accounts", "Date"),
+    ("Assets", "ASSET VALUE", "Materials"),
+    ("Office_Assets", "OFFICE ASSET", "ITEM"),
+    ("Sup_Credit", SUP_CREDIT_SHEET, "Tx_ID"),
+    ("Showroom_Req", SHOWROOM_REQ_SHEET, "SR_ID"),
+    ("Opening_Bal", OPENING_BAL_SHEET, "Entry_Type"),
+]
+
+
+@st.cache_data(ttl=120, show_spinner="Syncing with Google Sheets…")
+def load_all_erp_data():
+    raw = _fetch_raw_tabs([t for _, t, _ in _TAB_SPECS])
+    data = {key: _tab_df_from_raw(raw[title], anchor) for key, title, anchor in _TAB_SPECS}
+    return _clean_frames(data)
 
 
 def _find_stock_mgmt_header_row(all_vals):
@@ -1865,6 +2092,7 @@ if authenticate():
         col_sb1, col_sb2 = st.columns(2)
         if col_sb1.button("🔄 Sync", use_container_width=True):
             st.cache_data.clear()
+            _reset_ws_cache()
             st.rerun()
         if col_sb2.button("🚪 Logout", use_container_width=True):
             del st.session_state.user
@@ -1920,27 +2148,14 @@ if authenticate():
             conv_g = st.date_input("Pick Gregorian Date:", value=today_greg)
             st.success(f"**EC:** {to_ethiopian(conv_g)}")
 
-    # --- LOAD GOOGLE SHEETS DATA ---
-    @st.cache_data(ttl=60)
-    def load_all_erp_data():
-        creds = get_google_creds()
-        client = gspread.authorize(creds)
-        sheet = client.open_by_url(get_sheet_url())
-        return {
-            "Stock_Mgmt": get_eleganza_tab(sheet, "Stock Management", "ITEM CODE"),
-            "Stock_In": get_eleganza_tab(sheet, "STOCK IN", "ITEM NAME"),
-            "Stock_Out": get_eleganza_tab(sheet, "Stock OUT", "ITEM NUMBER"),
-            "Suppliers": get_eleganza_tab(sheet, "suppliers information", "Name"),
-            "Costs": get_eleganza_tab(sheet, "cost", "DATE"),
-            "Cash": get_eleganza_tab(sheet, "Cash_Accounts", "Date"),
-            "Assets": get_eleganza_tab(sheet, "ASSET VALUE", "Materials"),
-            "Office_Assets": get_eleganza_tab(sheet, "OFFICE ASSET", "ITEM"),
-            "Sup_Credit": get_eleganza_tab(sheet, SUP_CREDIT_SHEET, "Tx_ID"),
-            "Showroom_Req": get_eleganza_tab(sheet, SHOWROOM_REQ_SHEET, "SR_ID"),
-            "Opening_Bal": get_eleganza_tab(sheet, OPENING_BAL_SHEET, "Entry_Type"),
-        }
-
-    data = load_all_erp_data()
+    # --- LOAD GOOGLE SHEETS DATA (cached 2 min, 2 API calls, pre-cleaned) ---
+    try:
+        data = load_all_erp_data()
+    except Exception as _load_err:
+        st.error("⚠️ Could not read the Google Sheet right now (Google may be rate-limiting). "
+                 "Wait about a minute and press **🔄 Sync**.")
+        st.caption(f"Details: {type(_load_err).__name__}: {str(_load_err)[:200]}")
+        st.stop()
     df_mgmt = data["Stock_Mgmt"]
     df_in = data["Stock_In"]
     df_out = data["Stock_Out"]
@@ -1952,49 +2167,7 @@ if authenticate():
     df_sup_cred = data["Sup_Credit"]
     df_sr = data["Showroom_Req"]
     df_opening_bal = data["Opening_Bal"]
-
-    # --- CLEAN & PARSE DATAFRAMES ---
-    if not df_mgmt.empty:
-        for c in ['MIN STOCK', 'STOCK IN', 'STOCK OUT', 'STOCK AVAILABLE', 'price', 'total price']:
-            if c in df_mgmt.columns:
-                df_mgmt[c] = df_mgmt[c].apply(clean_num)
-        df_mgmt = df_mgmt[df_mgmt['ITEM CODE'].notna() & (df_mgmt['ITEM CODE'].astype(str).str.strip() != '')]
-
-    if not df_in.empty:
-        df_in['Parsed_Date'] = df_in['DATE'].apply(parse_smart_eth_or_greg_date) if 'DATE' in df_in.columns else pd.NaT
-        df_in['Date_EC'] = df_in['Parsed_Date'].apply(to_ethiopian_short)
-        for c in ['STOCK IN', 'PRICE', 'credit price', 'TOTAL PRICE', 'total credit price']:
-            if c in df_in.columns:
-                df_in[c] = df_in[c].apply(clean_num)
-        df_in = df_in[df_in['STOCK IN'] > 0]
-
-    if not df_out.empty:
-        d_col = 'DATE' if 'DATE' in df_out.columns else ('date' if 'date' in df_out.columns else None)
-        df_out['Parsed_Date'] = df_out[d_col].apply(parse_smart_eth_or_greg_date) if d_col else pd.NaT
-        df_out['Date_EC'] = df_out['Parsed_Date'].apply(to_ethiopian_short)
-        for c in ['STOCK OUT', 'PRICE', 'TOTAL PRICE']:
-            if c in df_out.columns:
-                df_out[c] = df_out[c].apply(clean_num)
-        df_out = df_out[df_out['STOCK OUT'] > 0]
-
-    if not df_cost.empty:
-        df_cost['Parsed_Date'] = df_cost['DATE'].apply(parse_smart_eth_or_greg_date) if 'DATE' in df_cost.columns else pd.NaT
-        df_cost['Date_EC'] = df_cost['Parsed_Date'].apply(to_ethiopian_short)
-        if 'amount' in df_cost.columns:
-            df_cost['amount'] = df_cost['amount'].apply(clean_num)
-        df_cost = df_cost[df_cost['amount'] > 0]
-
-    if not df_cash.empty:
-        df_cash['Parsed_Date'] = df_cash['Date'].apply(parse_smart_eth_or_greg_date) if 'Date' in df_cash.columns else pd.NaT
-        df_cash['Date_EC'] = df_cash['Parsed_Date'].apply(to_ethiopian_short)
-        if 'Amount' in df_cash.columns:
-            df_cash['Amount'] = df_cash['Amount'].apply(clean_num)
-        df_cash = df_cash[df_cash['Amount'] > 0]
-
-    if not df_sup_cred.empty:
-        df_sup_cred['Parsed_Date'] = df_sup_cred['Date_EC'].apply(parse_smart_eth_or_greg_date) if 'Date_EC' in df_sup_cred.columns else pd.NaT
-        if 'Amount' in df_sup_cred.columns:
-            df_sup_cred['Amount'] = df_sup_cred['Amount'].apply(clean_num)
+    unit_cost_map = data["unit_cost_map"]
 
     def filter_by_ec_range(df):
         if df.empty or 'Parsed_Date' not in df.columns:
@@ -2005,30 +2178,6 @@ if authenticate():
     df_out_filt = filter_by_ec_range(df_out)
     df_cost_filt = filter_by_ec_range(df_cost)
     df_cash_filt = filter_by_ec_range(df_cash)
-
-    # Unit Cost Map for COGS & Gross Profit
-    unit_cost_map = {}
-    if not df_mgmt.empty and 'ITEM CODE' in df_mgmt.columns and 'price' in df_mgmt.columns:
-        for _, r in df_mgmt.iterrows():
-            sku_k = str(r.get('ITEM CODE', '')).strip().upper()
-            p_m = clean_num(r.get('price', 0))
-            if sku_k and p_m > 0:
-                unit_cost_map[sku_k] = p_m
-
-    if not df_in.empty:
-        for _, r in df_in.iterrows():
-            p = clean_num(r.get('PRICE', 0)) or clean_num(r.get('credit price', 0))
-            if p <= 0 and clean_num(r.get('STOCK IN', 0)) > 0:
-                tot_in = clean_num(r.get('TOTAL PRICE', 0)) or clean_num(r.get('total credit price', 0))
-                if tot_in > 0:
-                    p = tot_in / clean_num(r.get('STOCK IN', 1))
-            if p > 0:
-                sku_in = str(r.get('ITEM NUMBER', '')).strip().upper()
-                name_in = str(r.get('ITEM NAME', '')).strip().upper()
-                if sku_in:
-                    unit_cost_map[sku_in] = p
-                if name_in:
-                    unit_cost_map[name_in] = p
 
     if not df_out_filt.empty:
         df_out_filt['Code_Clean'] = df_out_filt['ITEM NUMBER'].astype(str).str.strip().str.upper()
@@ -2134,8 +2283,14 @@ if authenticate():
         allowed_keys = ["catalog", "proforma", "sr_request"]
 
     visible = [(k, l) for k, l in ALL_TABS if k in allowed_keys]
-    tabs_objs = st.tabs([l for _, l in visible])
-    tab_map = {k: t for (k, _), t in zip(visible, tabs_objs)}
+    # st.tabs() builds EVERY tab on every click. A radio only builds the one you opened.
+    _nav_labels = {k: l for k, l in visible}
+    _nav_keys = [k for k, _ in visible]
+    if st.session_state.get("nav_main") not in _nav_keys:
+        st.session_state["nav_main"] = _nav_keys[0]
+    _active_tab = st.radio("Section", _nav_keys, format_func=lambda k: _nav_labels[k],
+                           horizontal=True, key="nav_main", label_visibility="collapsed")
+    tab_map = {_active_tab: st.container()}
 
     # =====================================================================
     # TAB 1: EXECUTIVE SUMMARY
@@ -2168,8 +2323,8 @@ if authenticate():
                 st.subheader("📈 Monthly Revenue vs. Profit (Ethiopian Calendar)")
                 if not df_out_filt.empty and df_out_filt['Parsed_Date'].notna().any():
                     df_t = df_out_filt.dropna(subset=['Parsed_Date']).copy()
-                    df_t['EY'] = df_t['Parsed_Date'].apply(lambda x: Kenat(x).get_ethiopian()['year'])
-                    df_t['EM'] = df_t['Parsed_Date'].apply(lambda x: Kenat(x).get_ethiopian()['month'])
+                    df_t['EY'] = df_t['Parsed_Date'].apply(lambda x: _eth_parts(x.date())[0])
+                    df_t['EM'] = df_t['Parsed_Date'].apply(lambda x: _eth_parts(x.date())[1])
                     tr = df_t.groupby(['EY', 'EM']).agg({'TOTAL PRICE': 'sum', 'Gross_Profit': 'sum'}).reset_index()
                     tr['Month'] = tr.apply(lambda r: get_eth_month_label(r['EY'], r['EM']), axis=1)
                     fig = go.Figure()
@@ -3441,7 +3596,7 @@ if authenticate():
                 st.markdown(
                     f'<div class="erp-hero"><div><div class="erp-hero-title">ERP Intelligence Suite</div>'
                     f'<div class="erp-hero-sub">Live from your Google Sheet &bull; {_html.escape(str(period_label))}</div></div>'
-                    f'<div class="erp-pill">LIVE &bull; REFRESHES EVERY 60s</div></div>', unsafe_allow_html=True)
+                    f'<div class="erp-pill">LIVE &bull; REFRESHES EVERY 2 MIN</div></div>', unsafe_allow_html=True)
 
                 # ---- shared numbers (same definitions as the Exec Summary) ----
                 e_rev = float(df_out_filt['TOTAL PRICE'].sum()) if not df_out_filt.empty else 0.0
@@ -3468,8 +3623,13 @@ if authenticate():
                 e_cust = erp_customer_perf(df_out_filt)
                 e_unknown_cost = int((df_out_filt['Est_Unit_Cost'] <= 0).sum()) if (not df_out_filt.empty and 'Est_Unit_Cost' in df_out_filt.columns) else 0
 
-                _erp_tabs = st.tabs([l for _, l in _vis_mods])
-                erp_map = {k: t for (k, _), t in zip(_vis_mods, _erp_tabs)}
+                _erp_keys = [k for k, _ in _vis_mods]
+                _erp_labels = {k: l for k, l in _vis_mods}
+                if st.session_state.get("nav_erp") not in _erp_keys:
+                    st.session_state["nav_erp"] = _erp_keys[0]
+                _erp_active = st.radio("ERP module", _erp_keys, format_func=lambda k: _erp_labels[k],
+                                       horizontal=True, key="nav_erp", label_visibility="collapsed")
+                erp_map = {_erp_active: st.container()}
 
                 # ------------------------------------------------------------
                 # 1. COMMAND CENTER
@@ -3802,7 +3962,7 @@ if authenticate():
                                 _neg = df_mgmt[_erp_num(df_mgmt, "STOCK AVAILABLE") < 0]
                                 st.dataframe(_neg[[c for c in ["ITEM CODE", "ITEM NAME", "STOCK IN", "STOCK OUT", "STOCK AVAILABLE"] if c in _neg.columns]], use_container_width=True, hide_index=True)
 
-                        erp_section("Data Sources", "Rows loaded from your Google Sheet (cached for 60 seconds)")
+                        erp_section("Data Sources", "Rows loaded from your Google Sheet (cached for 2 minutes; press Sync for instant refresh)")
                         _src = pd.DataFrame([
                             ["Stock Management", len(df_mgmt)], ["STOCK IN (purchases)", len(df_in)], ["Stock OUT (sales)", len(df_out)],
                             ["cost (expenses)", len(df_cost)], ["Cash_Accounts", len(df_cash)], ["Supplier_Credit_Ledger", len(df_sup_cred)],
